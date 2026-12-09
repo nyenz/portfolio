@@ -525,12 +525,174 @@ Object.assign(KOI_PAL, {
   ember: { c0: '#f05a5a', c1: '#d8264a', c2: '#9a1a48', belly: '#f59aa0', sheen: '#ffb070', f0: '#c8142f', f1: '#f0503a', f2: '#ffd9c2', hi: '#000000', sumi: '#000000', hiCov: -1, sumiCov: -1 },
   opal:  { c0: '#2fc4c8', c1: '#5b8cf0', c2: '#a27ef0', belly: '#c3b4f7', sheen: '#8fe6f0', f0: '#4a62f0', f1: '#9a86f6', f2: '#e2defc', hi: '#000000', sumi: '#000000', hiCov: -1, sumiCov: -1 },
 });
+// glow-fish colourways: a dark body, pale translucent fins; `glow` is the colour of the light that runs along the filaments
+Object.assign(KOI_PAL, {
+  lume:  { c0: '#12303f', c1: '#1b4b66', c2: '#1d6a86', belly: '#6fb8c8', sheen: '#6ff0ff', f0: '#1c5f7a', f1: '#3aa0c0', f2: '#a9e8f2', hi: '#000000', sumi: '#000000', hiCov: -1, sumiCov: -1, glow: '#3ff0ff' },
+  viola: { c0: '#2a1840', c1: '#4a2a78', c2: '#7b3fa8', belly: '#c88fd8', sheen: '#ff8ff0', f0: '#5a2a8a', f1: '#a45ad0', f2: '#f0c8f8', hi: '#000000', sumi: '#000000', hiCov: -1, sumiCov: -1, glow: '#ff5cf0' },
+  aurum: { c0: '#3a2a12', c1: '#7a5418', c2: '#c08a22', belly: '#f0cf80', sheen: '#fff0a0', f0: '#9a6a14', f1: '#e0aa30', f2: '#fff0c0', hi: '#000000', sumi: '#000000', hiCov: -1, sumiCov: -1, glow: '#ffc040' },
+  jade:  { c0: '#0f3a2c', c1: '#1b6b4c', c2: '#2fa070', belly: '#9fe0c0', sheen: '#a0ffd0', f0: '#1f7a56', f1: '#52c890', f2: '#d0f8e4', hi: '#000000', sumi: '#000000', hiCov: -1, sumiCov: -1, glow: '#58ffa8' },
+});
 // how each kind swims: speed range (BL/s), beat frequency = f0 + f1 * speed (Hz), tail-beat size, body proportions, fin length mode
 const KINDS = {
   koi:   { v: [0.55, 0.95], f0: 1.2, f1: 2.0, amp: 0.07, fin: 0.6, scale: [1, 1, 1], glide: [0.7, 1.7], swimT: [3, 6], pect: 1 },
   // betta: a small slow swimmer that hovers and sculls with its paired fins; the huge veil tail and dorsal billow behind it
   betta: { v: [0.22, 0.45], f0: 0.7, f1: 1.6, amp: 0.045, fin: 2.4, scale: [0.72, 0.9, 0.9], glide: [1.2, 2.8], swimT: [2, 4], pect: 1.6 },
+  // glow fish: a calm, slender swimmer; the show is its filaments (gourami-style feelers, a chin barbel with a light bulb, long trailing threads)
+  glow: { v: [0.28, 0.5], f0: 0.8, f1: 1.8, amp: 0.05, fin: 0.15, scale: [0.82, 0.85, 0.85], glide: [1.2, 2.6], swimT: [2.5, 5], pect: 1.2, fil: true },
 };
+
+// ------------------------------------------------------------------ filaments
+// Real fish carry thin sensory and lure filaments. Three kinds here:
+//  - feelers: the pelvic fins of gouramis are thread-like and sweep forward to touch things when the fish is slow, trail back when it is fast
+//  - barbel: dragonfish carry a chin filament that ends in a glowing bulb (bioluminescence) that hangs and sways
+//  - trails / dorsal thread: very long thin rays (threadfin style) that stream behind the fish and billow
+// Each filament is a chain of points that follows a "target pose" with springs and water drag, so it lags, swings and settles like the real thing.
+// Light runs along each one as pulses (photophores firing); it brightens when the pointer is near and flashes when the fish is startled.
+function mulberry(a) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const FIL_VS = `
+attribute float aU, aSide, aId, aW; attribute vec3 aTan;
+uniform float uPxW;
+varying float vU, vSide, vId, vDist;
+void main(){
+  vec3 wp = position, toCam = cameraPosition - wp; float dist = length(toCam);
+  vec3 side = normalize(cross(aTan, toCam) + 1e-6);
+  float w = max(aW, dist * uPxW * 0.9);
+  wp += side * aSide * w;
+  vU = aU; vSide = aSide * (aW > 0.0 ? 1.0 : 1.0); vId = aId; vDist = dist;
+  gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
+}`;
+const FIL_FS = `
+uniform vec3 uGlow, uBase; uniform float uTime, uZap, uAwake, uSeed;
+varying float vU, vSide, vId, vDist;
+float h11(float x){ return fract(sin(x * 127.1 + 311.7) * 43758.5453); }
+void main(){
+  float aa = 1.0 - smoothstep(0.35, 1.0, abs(vSide));
+  float sd = h11(vId * 7.13 + uSeed);
+  float sp = (0.30 + 0.25 * sd) * (1.0 + 1.6 * uAwake + 2.2 * uZap);
+  float pulse = 0.0;
+  for (int k = 0; k < 2; k++) { float d = vU - fract(uTime * sp + sd * 5.0 + float(k) * 0.53); pulse += exp(-d * d * 520.0); }
+  float tick = floor(uTime * 16.0 + sd * 40.0);
+  float spark = step(0.93 - 0.2 * uAwake - 0.4 * uZap, h11(tick + vId * 3.7)) * exp(-pow((vU - h11(tick * 1.7 + vId)) * 34.0, 2.0));
+  float tip = exp(-pow((1.0 - vU) * 11.0, 2.0)) * (0.65 + 0.35 * sin(uTime * 2.6 + sd * 6.28));
+  float core = 1.0 - smoothstep(0.0, 0.7, abs(vSide));
+  vec3 col = uBase * (0.28 + 0.5 * (1.0 - vU)) + uGlow * (pulse * 1.5 + spark * 3.2 + tip * 2.6 + 0.12 * (0.4 + uAwake)) * (0.55 + 0.45 * core);
+  col += uGlow * uZap * (0.9 + 2.0 * pulse) * (1.0 - vU * 0.5);
+  float fade = exp(-max(vDist - 7.0, 0.0) * 0.1);
+  gl_FragColor = vec4(col * aa * fade, aa * fade);
+}`;
+function makeFilaments(fish, SH, size, seed, glowHex, st) {
+  const V = THREE.Vector3, rnd = mulberry(Math.floor(seed * 1000) + 17), ra = (a, b) => a + rnd() * (b - a), N = 16;
+  // each fish gets its own set: how many, how long, where
+  const F = [];
+  for (const sd of [-1, 1]) F.push({ kind: 'feel', s: 0.33, y: -0.09, z: sd * 0.045, side: sd, len: ra(0.45, 0.85), r: 0.0042, k: 34, c: 3.6, w: ra(0.9, 1.5), ph: rnd() * 6, wave: 0.07, reach: true, flow: 0.5 });
+  if (rnd() < 0.85) F.push({ kind: 'barbel', s: 0.025, y: -0.035, z: 0, side: 0, len: ra(0.22, 0.4), r: 0.0062, k: 40, c: 4.2, w: ra(1.0, 1.8), ph: rnd() * 6, wave: 0.1, reach: true, flow: 0.45, bulb: ra(3.2, 5) });
+  if (rnd() < 0.5) for (const sd of [-1, 1]) F.push({ kind: 'whisk', s: 0.045, y: -0.025, z: sd * 0.03, side: sd, len: ra(0.13, 0.22), r: 0.0026, k: 46, c: 4, w: ra(1.4, 2.4), ph: rnd() * 6, wave: 0.14, reach: true, flow: 0.4 });
+  const nt = 2 + Math.floor(rnd() * 3);
+  for (let i = 0; i < nt; i++) { const sd = i % 2 ? 1 : -1; F.push({ kind: 'trail', s: 0.985, y: ra(-0.035, 0.035), z: sd * ra(0.0, 0.02), side: sd, len: ra(0.7, 1.4), r: 0.0030, k: 20, c: 3.0, w: ra(0.7, 1.3), ph: rnd() * 6, wave: 0.2, reach: false, flow: 0.95 }); }
+  if (rnd() < 0.65) F.push({ kind: 'dorsal', s: 0.36, y: 0.125, z: 0, side: 0, len: ra(0.6, 1.0), r: 0.0034, k: 26, c: 3.2, w: ra(0.8, 1.2), ph: rnd() * 6, wave: 0.16, reach: false, flow: 0.9 });
+  const nF = F.length, vN = nF * N * 2;
+  const pos = new Float32Array(vN * 3), tan = new Float32Array(vN * 3), aU = new Float32Array(vN), aSide = new Float32Array(vN), aId = new Float32Array(vN), aW = new Float32Array(vN), idx = [];
+  F.forEach((f, fi) => {
+    f.seg = f.len * size / (N - 1); f.p = []; f.v = []; f.init = false;
+    for (let i = 0; i < N; i++) {
+      f.p.push(new V()); f.v.push(new V());
+      const u = i / (N - 1); let r = f.r * size * (1 - 0.72 * Math.pow(u, 0.8));
+      if (f.bulb) r += f.r * size * f.bulb * Math.pow(Math.max(0, Math.sin(Math.min(1, Math.max(0, (u - 0.86) / 0.14)) * Math.PI * 0.95)), 0.8);
+      for (let sd = 0; sd < 2; sd++) { const k = (fi * N + i) * 2 + sd; aU[k] = u; aSide[k] = sd ? 1 : -1; aId[k] = fi + 1; aW[k] = r; }
+      if (i < N - 1) { const a = (fi * N + i) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    }
+  });
+  const g = new THREE.BufferGeometry();
+  const ap = new THREE.BufferAttribute(pos, 3); ap.setUsage(THREE.DynamicDrawUsage);
+  const at = new THREE.BufferAttribute(tan, 3); at.setUsage(THREE.DynamicDrawUsage);
+  g.setAttribute('position', ap); g.setAttribute('aTan', at); g.setAttribute('aU', new THREE.BufferAttribute(aU, 1)); g.setAttribute('aSide', new THREE.BufferAttribute(aSide, 1));
+  g.setAttribute('aId', new THREE.BufferAttribute(aId, 1)); g.setAttribute('aW', new THREE.BufferAttribute(aW, 1)); g.setIndex(idx);
+  const glow = new THREE.Color(glowHex);
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: FIL_VS, fragmentShader: FIL_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    uniforms: { uGlow: { value: glow }, uBase: { value: glow.clone().lerp(new THREE.Color(0xffffff), 0.3).multiplyScalar(0.5) }, uTime: { value: 0 }, uZap: { value: 0 }, uAwake: { value: 0 }, uSeed: { value: seed }, uPxW: { value: 0.003 } },
+  });
+  mat.userData.dofDepth = true;
+  const mesh = new THREE.Mesh(g, mat); mesh.frustumCulled = false; mesh.renderOrder = 3; mesh.matrixAutoUpdate = false;
+  mesh.onBeforeRender = (renderer, scene, camera) => {   // world size of one pixel at distance 1, for the minimum line width
+    const rt = renderer.getRenderTarget(), h = rt ? rt.height : renderer.getDrawingBufferSize(new THREE.Vector2()).y;
+    mat.uniforms.uPxW.value = 2 / (camera.projectionMatrix.elements[5] * h);
+  };
+  fish.add(mesh);
+
+  const q = fish.quaternion, prev = new V(), has = { v: false }, fv = new V(), flow = new V(), rootW = new V(), dir = new V(), T = new V(), tmp = new V(), sideW = new V(), upW = new V(), restL = new V(), toL = new V();
+  let time = 0, zap = 0, awake = 0;
+  const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  function step(dt, ctx) {
+    time += dt; dt = Math.min(dt, 1 / 30);
+    fish.updateMatrixWorld(true);
+    mesh.matrix.copy(fish.matrixWorld).invert(); mesh.matrixWorld.identity();   // the filaments live in world space
+    if (!has.v) { prev.copy(st.pos); has.v = true; }
+    fv.subVectors(st.pos, prev).divideScalar(Math.max(dt, 1e-4)); prev.copy(st.pos);
+    const spd = fv.length() / size, flowK = Math.min(1, spd / 0.45);
+    if (spd > 0.02) flow.copy(fv).normalize().negate(); else flow.set(0, 0, 0);
+    const slow = 1 - Math.min(1, st.v / 0.5);
+    // the pointer: near and slow -> filaments reach for it and glow brighter; fast or startled -> a flash of light and they stream back
+    let near = 0, reach = 0; const lure = ctx && ctx.lure;
+    if (lure) {
+      const dl = Math.hypot(lure.x - st.pos.x, lure.z - st.pos.z), sp = (ctx.lureSpeed || 0);
+      near = sm(size * 3.6, size * 0.4, dl);
+      reach = near * (1 - sm(0.6, 1.6, sp));
+      if (dl < size * 2.6 && sp > 1.4) zap = 1;
+    }
+    if (st.startle > 0) zap = 1;
+    zap = Math.max(0, zap - dt * 1.3); awake += (near - awake) * (1 - Math.exp(-dt * 3));
+    mat.uniforms.uTime.value = time; mat.uniforms.uZap.value = zap; mat.uniforms.uAwake.value = awake;
+    sideW.set(0, 0, 1).applyQuaternion(q); upW.set(0, 1, 0).applyQuaternion(q);
+    const lateral = (s) => { const a = SH.uAmp.value * (0.05 + 0.95 * s * s); return a * Math.sin(s * 5.7 - SH.uPh.value) + SH.uBend.value * (s - 0.3) * (s - 0.3); };
+    F.forEach((f, fi) => {
+      rootW.set(0.5 - f.s + 0.13, f.y, f.z + lateral(f.s)); fish.localToWorld(rootW);
+      // rest direction in the fish's frame
+      if (f.kind === 'feel') restL.set(0.15 + 0.75 * slow, -0.55, f.side * (0.35 + 0.35 * slow)).add(tmp.set(0.35 * slow * Math.sin(time * f.w * 0.8 + f.ph), 0, f.side * 0.3 * Math.sin(time * f.w + f.ph) * slow));
+      else if (f.kind === 'barbel') restL.set(-0.1 + 0.25 * slow, -1, 0);
+      else if (f.kind === 'whisk') restL.set(0.4 + 0.5 * slow, -0.6, f.side * 0.8);
+      else if (f.kind === 'dorsal') restL.set(-0.75, 0.55, 0);
+      else restL.set(-1, f.y * 4 + 0.05 * Math.sin(time * 0.5 + f.ph), f.side * 0.28);
+      restL.normalize();
+      const restW = tmp.copy(restL).applyQuaternion(q).clone();
+      // target pose: starts along the rest direction and, further out, bends toward the water flow; reaches toward the pointer when curious
+      if (!f.init) { f.init = true; for (let i = 0; i < N; i++) { f.p[i].copy(rootW).addScaledVector(restW, i * f.seg); f.v[i].set(0, 0, 0); } }
+      T.copy(rootW); dir.copy(restW);
+      const toLure = lure ? toL.set(lure.x - rootW.x, lure.y - rootW.y, lure.z - rootW.z).normalize() : null;
+      const old = [];
+      for (let i = 0; i < N; i++) old.push(f.p[i].clone());
+      f.p[0].copy(rootW); f.v[0].set(0, 0, 0);
+      for (let i = 1; i < N; i++) {
+        const u = i / (N - 1);
+        dir.copy(restW);
+        if (flow.lengthSq() > 0) dir.lerp(flow, Math.min(1, f.flow * flowK * (0.15 + 0.85 * u) + zap * 0.7 * u));
+        if (f.reach && toLure && reach > 0.02) dir.lerp(toLure, Math.min(1, reach * 0.9 * sm(0.05, 0.9, u)));
+        if (zap > 0.02) dir.addScaledVector(sideW, f.side * 0.5 * zap * u);   // a startled fish flares its filaments
+        dir.normalize();
+        T.addScaledVector(dir, f.seg);
+        const A = f.wave * f.len * size * Math.pow(u, 1.25), ph = time * f.w * 2.2 - i * 0.55 + f.ph;
+        tmp.copy(T).addScaledVector(sideW, A * Math.sin(ph)).addScaledVector(upW, A * 0.6 * Math.sin(ph * 0.83 + 1.7));
+        const p = f.p[i], v = f.v[i], k = f.k * (1 - 0.82 * u);
+        v.addScaledVector(tmp.sub(p), k * dt); v.multiplyScalar(Math.exp(-f.c * 1.9 * Math.sqrt(k) * dt));   // damped about right, so no sawtooth shaking
+        p.addScaledVector(v, dt);
+      }
+      for (let i = 1; i < N; i++) {   // keep the segment lengths: follow the leader
+        const a = f.p[i - 1], b = f.p[i]; tmp.subVectors(b, a); const l = tmp.length() || 1e-6; b.copy(a).addScaledVector(tmp, f.seg / l);
+        f.v[i].subVectors(b, old[i]).divideScalar(dt); if (f.v[i].lengthSq() > 144) f.v[i].setLength(12);
+      }
+      for (let pass = 0; pass < 2; pass++) {   // smooth the chain a little, then restore the lengths
+        for (let i = 1; i < N - 1; i++) { tmp.addVectors(f.p[i - 1], f.p[i + 1]).multiplyScalar(0.5); f.p[i].lerp(tmp, 0.3); }
+        for (let i = 1; i < N; i++) { const a = f.p[i - 1], b = f.p[i]; tmp.subVectors(b, a); const l = tmp.length() || 1e-6; b.copy(a).addScaledVector(tmp, f.seg / l); }
+      }
+      for (let i = 0; i < N; i++) {
+        const p = f.p[i], nx = f.p[Math.min(N - 1, i + 1)], pv = f.p[Math.max(0, i - 1)]; tmp.subVectors(nx, pv).normalize();
+        for (let sd = 0; sd < 2; sd++) { const k = ((fi * N + i) * 2 + sd) * 3; pos[k] = p.x; pos[k + 1] = p.y; pos[k + 2] = p.z; tan[k] = tmp.x; tan[k + 1] = tmp.y; tan[k + 2] = tmp.z; }
+      }
+    });
+    ap.needsUpdate = true; at.needsUpdate = true;
+  }
+  return { mesh, step, count: nF };
+}
 export function createFish({ palette = 'sanke', type = 'koi', seed = 2.3, size = 2.6 } = {}) {
   const K = KINDS[type] || KINDS.koi;
 const SH = { uTc: { value: 0 }, uPh: { value: 0 }, uAmp: { value: .03 }, uBend: { value: 0 }, uPl: { value: 0 }, uPr: { value: 1.5 }, uSpread: { value: .7 }, uMouth: { value: 0 }, uGill: { value: 0 }, uEyeY: { value: 0 }, uEyeP: { value: 0 } };
@@ -663,7 +825,9 @@ for (const m of [new THREE.Mesh(koiBodyGeo(), bodyMat), fins, new THREE.Mesh(koi
     st.roll = lp(st.roll, -st.yawRate * 0.16, 1 - Math.exp(-dt * 4));
     fish.position.copy(st.pos);
     fish.rotation.set(st.roll, yw + Math.PI * 0 , st.pitch, 'YZX');
+    if (filaments) filaments.step(dt, ctx);
   }
+  const filaments = K.fil ? makeFilaments(fish, SH, size, seed, P0.glow || '#7ff', st) : null;
   finMat.userData.dofDepth = true;   // transparent fins still count as solid in the focus pass
-  return { group: fish, rig, SH, shared, size, state: st, update };
+  return { group: fish, rig, SH, shared, size, state: st, update, filaments };
 }

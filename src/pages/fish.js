@@ -60,16 +60,25 @@ const key = new THREE.DirectionalLight(0xfff3dd, 1.4); key.position.copy(SUN).mu
 scene.add(key, new THREE.HemisphereLight(0x9fe6ee, 0x0a2a36, 0.7));
 
 const KINDS = { koi: { type: 'koi', palette: params.get('koi') || 'sanke', size: 2.6 }, ember: { type: 'betta', palette: 'ember', size: 2.2 }, opal: { type: 'betta', palette: 'opal', size: 2.2 } };
-let fish = null;
+// the glow fish: a small loose shoal, every fish with its own colour, size and set of filaments
+const SHOAL = [['lume', 2.0], ['viola', 1.8], ['aurum', 2.2], ['jade', 1.7], ['lume', 1.9], ['viola', 2.1]];
+let all = [], fish = null;   // fish = the lead fish: the camera follows it and the pointer plane sits at its depth
 function setFish(name) {
-  const k = KINDS[name] || KINDS.koi, old = fish;
-  fish = createFish(k);
-  fish.group.position.copy(old ? old.group.position : anchor);
-  if (old) { fish.state.pos.copy(old.state.pos); fish.state.yaw = old.state.yaw; fish.state.wpInit = false; }
-  scene.add(fish.group);
-  fish.group.traverse((o) => o.layers.enable(1));
-  if (old) { scene.remove(old.group); old.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); }
-  if (window.__fish) window.__fish.fish = fish;
+  const old = all, lead = old[0];
+  const list = name === 'glow' ? SHOAL.slice(0, +params.get('n') || 5).map(([palette, size], i) => ({ type: 'glow', palette, size, seed: 3.1 + i * 1.7 })) : [KINDS[name] || KINDS.koi];
+  all = list.map((k, i) => {
+    const f = createFish(k);
+    f.off = new THREE.Vector3(Math.cos(i * 2.4) * (1.2 + i * 0.5), ((i % 3) - 1) * 0.7, Math.sin(i * 2.4) * (1.2 + i * 0.5));
+    f.ctx = { anchor: new THREE.Vector3(), reach: i ? 3.2 : 8, lure: null, lureSpeed: 0 };
+    if (lead) { f.state.pos.copy(lead.state.pos).add(f.off); f.state.yaw = lead.state.yaw; f.group.position.copy(f.state.pos); }
+    scene.add(f.group); f.group.traverse((o) => o.layers.enable(1));
+    return f;
+  });
+  fish = all[0];
+  if (lead) { fish.state.pos.copy(lead.state.pos); fish.state.yaw = lead.state.yaw; }
+  all.forEach((f) => { f.state.wpInit = !!lead; if (lead) { f.state.wp.copy(f.state.pos); f.state.wpT = 0; } });
+  old.forEach((f) => { scene.remove(f.group); f.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); });
+  if (window.__fish) { window.__fish.fish = fish; window.__fish.all = all; }
   document.querySelectorAll('[data-fish]').forEach((b) => b.classList.toggle('is-on', b.dataset.fish === name));
 }
 setFish(params.get('fish') || 'koi');
@@ -96,7 +105,22 @@ function aimPointer() {
   plane.constant = -fish.group.position.y; ray.setFromCamera({ x: P.x, y: P.y }, camera);
   ctx.lure = ray.ray.intersectPlane(plane, hit) ? hit : null; ctx.lureSpeed = P.speed; P.speed *= 0.9;
 }
-function step(h) { time += h; U.uTime.value = time; fish.update(h, ctx); }
+const tmpA = new THREE.Vector3();
+function updateAll(h) {
+  // the shoal drifts loosely around the lead fish: each follower aims at its own spot near the leader and keeps clear of the others
+  all.forEach((f, i) => {
+    f.ctx.lure = ctx.lure; f.ctx.lureSpeed = ctx.lureSpeed;
+    if (i === 0) { f.ctx.anchor.copy(anchor); return; }
+    const t = time * 0.12 + i; f.ctx.anchor.copy(fish.state.pos).add(f.off).add(tmpA.set(Math.sin(t) * 0.8, Math.cos(t * 1.3) * 0.3, Math.cos(t) * 0.8));
+    f.ctx.anchor.y = Math.max(DEPTH_Y - 1.2, Math.min(DEPTH_Y + 1.2, f.ctx.anchor.y));
+  });
+  all.forEach((f) => f.update(h, f.ctx));
+  for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {   // soft push apart
+    const a = all[i].state.pos, b = all[j].state.pos, d = tmpA.subVectors(b, a), l = d.length(), min = (all[i].size + all[j].size) * 0.5 * 0.9;
+    if (l < min && l > 1e-4) { d.multiplyScalar((min - l) / l * 0.5 * Math.min(1, h * 4)); if (i) a.sub(d); b.add(d); if (!i) b.add(d); }
+  }
+}
+function step(h) { time += h; U.uTime.value = time; updateAll(h); }
 renderer.setAnimationLoop((now) => {
   let dt = Math.min((now - last) / 1000, 1 / 20);
   if (MANUAL) { dt = 0; while (pendingT > 1e-6) { const h = Math.min(1 / 60, pendingT); pendingT -= h; step(h); } }
@@ -105,7 +129,7 @@ renderer.setAnimationLoop((now) => {
   U.uTop.value.set(0x1a6f80); U.uMid.value.set(0x0a4455); U.uDeep.value.set(0x03222c); U.uFog.value.set(0x07404f);
   U.uTorch.value = 0.0;
   U.uPx.value = innerHeight * dpr / (2 * Math.tan((camera.fov * Math.PI) / 360));
-  if (dt > 0) { time += dt; U.uTime.value = time; aimPointer(); fish.update(dt, ctx); }
+  if (dt > 0) { time += dt; U.uTime.value = time; aimPointer(); updateAll(dt); }
 
   // the camera keeps its angle but follows the fish gently
   const dl = fish.group.position.clone().sub(target).multiplyScalar(1 - Math.exp(-dt * 1.4));
