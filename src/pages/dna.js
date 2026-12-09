@@ -35,9 +35,10 @@ function setLook(name) {
   scene.environmentIntensity = look.env;
   amb.intensity = 0.5 * Math.PI * look.light; dl.intensity = 0.9 * Math.PI * look.light; dl2.intensity = 0.4 * Math.PI * look.light; rim.intensity = look.rim || 0;
   renderer.toneMapping = look.tone === 'none' ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = look.exposure;
+  LENS.uniforms.uGrain.value = look.grain === undefined ? 0.045 : look.grain;
   document.querySelectorAll('[data-look]').forEach((b) => b.classList.toggle('is-on', b.dataset.look === lookName));
 }
-setLook(params.get('look') || 'ink');
+setLook(params.get('look') || 'glass');
 document.querySelectorAll('[data-look]').forEach((b) => b.addEventListener('click', () => setLook(b.dataset.look)));
 
 let isDragging = false, dragStartX = 0, dragBaseY = 0, mouseAngleY = null;
@@ -47,10 +48,14 @@ addEventListener('pointerup', () => { isDragging = false; });
 const START_Z = 17; let camZ = START_Z;   // zoom in only
 cv.addEventListener('wheel', (e) => { e.preventDefault(); camZ = Math.max(5, Math.min(START_Z, camZ + e.deltaY * 0.02)); camera.position.z = camZ; }, { passive: false });
 
+// the pointer pushes the cubes and dots aside, like a hand in water
+const rc = new THREE.Raycaster(), P = { x: 0, y: 0, sx: 0, sy: 0, on: false };
+addEventListener('pointermove', (e) => { const r = cv.getBoundingClientRect(); P.x = ((e.clientX - r.left) / r.width) * 2 - 1; P.y = -(((e.clientY - r.top) / r.height) * 2 - 1); if (!P.on) { P.sx = P.x; P.sy = P.y; } P.on = true; });
+document.addEventListener('pointerleave', () => { P.on = false; });
 let manualT = null;
 renderer.setAnimationLoop((t) => {
   const sec = manualT !== null ? manualT : t * 0.001, h = wrap.clientHeight * dpr;
-  dna.update(sec, mouseAngleY !== null ? mouseAngleY : Math.sin(sec * SPEED * Math.PI * 2) * AMP, h / (2 * Math.tan((camera.fov * Math.PI) / 360)));
+  dna.update(sec, mouseAngleY !== null ? mouseAngleY : Math.sin(sec * SPEED * Math.PI * 2) * AMP, h / (2 * Math.tan((camera.fov * Math.PI) / 360)), P.on ? (P.sx += (P.x - P.sx) * 0.25, P.sy += (P.y - P.sy) * 0.25, rc.setFromCamera({ x: P.sx, y: P.sy }, camera), rc.ray) : null);
   if (look.lens === 0 && look.bloom === 0) { renderer.render(scene, camera); return; }   // ink: straight to the screen, so the edges stay crisp
   post.dof.uniforms.uFocus.value = camera.position.length();
   post.dof.uniforms.uAper.value = look.lens * h * 1.4; post.dof.uniforms.uMax.value = Math.max(3, 0.007 * h);

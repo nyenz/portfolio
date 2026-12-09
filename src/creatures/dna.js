@@ -6,22 +6,22 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 // Every dot and cube drifts a little around its place all the time. This file is the base; later improvements are added one at a time.
 // ---- looks: the same shape and the same cubes, made of different stuff. Edges are drawn inside the cube material (one part, clean at any size).
 function edgeMaterial(mat, name, e) {
-  mat.userData.edge = { uEc: { value: new THREE.Color(e.c) }, uEw: { value: e.w }, uEs: { value: e.s }, uEg: { value: e.g } };
+  mat.userData.edge = { uEc: { value: new THREE.Color(e.c) }, uEw: { value: e.w }, uEs: { value: e.s }, uEg: { value: e.g }, uT: { value: 0 }, uGl: { value: e.gl || 0 }, uDp: { value: e.dp || 0 } };
   mat.customProgramCacheKey = () => 'dna-edge-' + name;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, mat.userData.edge);
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLoc;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLoc = position;');
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLoc; varying float vAx;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLoc = position; vAx = (instanceMatrix * vec4(0.,0.,0.,1.)).y;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-varying vec3 vLoc; uniform vec3 uEc; uniform float uEw, uEs, uEg;
+varying vec3 vLoc; varying float vAx; uniform vec3 uEc; uniform float uEw, uEs, uEg, uT, uGl, uDp;
 float dnaEdge(){
   vec3 d = vec3(0.5) - abs(vLoc);
   float lo = min(d.x, min(d.y, d.z)), hi = max(d.x, max(d.y, d.z)), mid = d.x + d.y + d.z - lo - hi;
   float px = mid / max(length(fwidth(vLoc)), 1e-6);
   return 1.0 - smoothstep(uEw * 0.5, uEw * 1.5, px);
 }`)
-      .replace('#include <color_fragment>', '#include <color_fragment>\nfloat eg = dnaEdge(); diffuseColor.rgb = mix(diffuseColor.rgb, uEc, eg * uEs); diffuseColor.a = mix(diffuseColor.a, 1.0, eg * uEs);')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uEc * eg * uEg;');
+      .replace('#include <color_fragment>', '#include <color_fragment>\nfloat eg = dnaEdge(); diffuseColor.rgb *= 1.0 - uDp * smoothstep(12.0, 23.0, length(vViewPosition)); diffuseColor.rgb = mix(diffuseColor.rgb, uEc, eg * uEs); diffuseColor.a = mix(diffuseColor.a, 1.0, eg * uEs);')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\nfloat glint = uGl * pow(0.5 + 0.5 * sin(vAx * 0.85 - uT * 1.3), 8.0); totalEmissiveRadiance += uEc * (eg * (uEg + glint * 2.2) + glint * 0.3);');
   };
   return mat;
 }
@@ -34,8 +34,8 @@ export const LOOKS = {
     geo: () => boxGeo, dots: { soft: 0.15, col: [1, 1, 1], size: 0.065 },
   },
   glass: {   // clear glass cubes with bright edges, soft focus and glow
-    label: 'Glass', bg: 0x01060a, tone: 'aces', exposure: 0.62, bloom: 0.14, th: 1.0, lens: 0.003, env: 0.8, light: 0.18, rim: 1.2,
-    mat: () => { const m = edgeMaterial(new THREE.MeshPhysicalMaterial({ color: 0x7fb4c6, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.2, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 2.4, depthWrite: false }), 'glass', { c: 0xbfeaff, w: 0.9, s: 0.75, g: 0.4 }); m.userData.dofDepth = true; return m; },
+    label: 'Glass', bg: 0x01060a, tone: 'aces', exposure: 0.62, bloom: 0.14, th: 1.0, lens: 0.0022, grain: 0.02, env: 0.8, light: 0.18, rim: 1.2,
+    mat: () => { const m = edgeMaterial(new THREE.MeshPhysicalMaterial({ color: 0x7fb4c6, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.2, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 2.4, depthWrite: false }), 'glass', { c: 0xbfeaff, w: 0.9, s: 0.75, g: 0.4, gl: 1, dp: 0.6 }); m.userData.dofDepth = true; return m; },
     geo: () => roundGeo(0.08), dots: { soft: 0.9, col: [0.28, 0.5, 0.6], size: 0.055 },
   },
   pearl: {   // glossy pearl cubes with a soft sheen and a gentle crease at the edges
@@ -243,18 +243,24 @@ setLook('ink');
 root.traverse((o) => o.layers.enable(1));
 
 const AMP = 20 * Math.PI / 180, SPEED = 0.018, SCATTER_SPEED = 0.28;
-function update(sec, yAngle, px) {
+const inv = new THREE.Matrix4(), rayL = new THREE.Ray(), cp = new THREE.Vector3(), dv = new THREE.Vector3();
+const pushed = (p, k) => { const d = rayL.distanceToPoint(p), n = d < 2.2 ? Math.pow(1 - d / 2.2, 2) : 0; if (n > 0) { rayL.closestPointToPoint(p, cp); dv.subVectors(p, cp); const l = dv.length() || 1; p.addScaledVector(dv, (n * k) / l); } return n; };
+function update(sec, yAngle, px, ray) {
   if (px) ptMat.uniforms.uPx.value = px;
+  for (const k in mats) mats[k].m.userData.edge.uT.value = sec;
+  const hasRay = !!ray; if (hasRay) { root.updateMatrixWorld(true); inv.copy(root.matrixWorld).invert(); rayL.copy(ray).applyMatrix4(inv); }
   root.rotation.y = yAngle;
   const posArr = ptGeo.attributes.position.array;
   for (let i = 0; i < nPts; i++) {
     const s = Math.sin(sec * SCATTER_SPEED * Math.PI * 2 * ptFreq[i] + ptPhase[i]) * ptSAmp[i], bi = i * 3;
     posArr[bi] = ptBase[bi] + ptRadX[i] * s; posArr[bi + 1] = ptBase[bi + 1] + ptRadY[i] * s; posArr[bi + 2] = ptBase[bi + 2] + ptRadZ[i] * s;
+    if (hasRay) { v3.set(posArr[bi], posArr[bi + 1], posArr[bi + 2]); pushed(v3, 0.7); posArr[bi] = v3.x; posArr[bi + 1] = v3.y; posArr[bi + 2] = v3.z; }
   }
   ptGeo.attributes.position.needsUpdate = true;
   cbBase.forEach((p, i) => {
     const s = Math.sin(sec * SCATTER_SPEED * Math.PI * 2 * p.freq + p.phase) * p.amp;
     v3.set(p.bx + p.rx * s, p.by + p.ry * s, p.bz + p.rz * s); s3.setScalar(p.size);
+    if (hasRay) { const n = pushed(v3, 1.0); s3.multiplyScalar(1 + 0.3 * n); }
     mat4.compose(v3, p.quat, s3); fillMesh.setMatrixAt(i, mat4);
   });
   fillMesh.instanceMatrix.needsUpdate = true;
