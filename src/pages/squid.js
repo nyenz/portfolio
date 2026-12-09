@@ -102,7 +102,7 @@ renderer.setAnimationLoop((now) => {
     idle: mode === 'idle' ? 10 : 0,
     pointerX: P.x, pointerY: P.y, pointerPx: P.px, pointerPy: P.py, pointerSpeed: P.speed, exit: 0,
   });
-  U.uFlow.value.y -= squid.flow() * dt * 1.5; U.uFlow.value.x -= squid.flow() * dt * 0.85;   // the water streams back past it: it is travelling up
+  U.uFlow.value.y -= squid.flow() * dt * 1.95; U.uFlow.value.x -= squid.flow() * dt * 1.1;   // the water streams back past it: it is travelling up
 
   // rack focus: the focal plane eases to the squid's distance, so zooming briefly softens, then sharpens
   focus += (camera.position.distanceTo(target) - focus) * (1 - Math.exp(-dt * 2.2));

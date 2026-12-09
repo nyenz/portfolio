@@ -207,7 +207,7 @@ export class DofPass extends Pass {
           if (d >= 0.99999) return uFar;                       // nothing of the squid here: open water behind it
           return -perspectiveDepthToViewZ(d, uNear, uFar);
         }
-        float coc(float d){ return clamp(uAper * max(abs(d - uFocus) / d - 0.012, 0.0), 0.0, uMax); }
+        float coc(float d){ return clamp(uAper * max(abs(d - uFocus) / d - 0.04, 0.0), 0.0, uMax); }
         void main(){
           float d0 = dist(vUv), c0 = coc(d0);
           vec3 base = texture2D(tDiffuse, vUv).rgb;
@@ -240,7 +240,7 @@ export class DofPass extends Pass {
     const dw = Math.max(2, Math.round(w * this.depthScale)), dh = Math.max(2, Math.round(h * this.depthScale));
     this.depthRT.setSize(dw, dh);
     this.uniforms.uRes.value.set(w, h);
-    this.uniforms.uAper.value = 0.04 * h; this.uniforms.uMax.value = Math.max(5, 0.014 * h);
+    this.uniforms.uAper.value = 0.028 * h; this.uniforms.uMax.value = Math.max(4, 0.011 * h);
   }
   render(renderer, writeBuffer, readBuffer) {
     const cam = this.camera, keep = cam.layers.mask, prev = renderer.getRenderTarget();

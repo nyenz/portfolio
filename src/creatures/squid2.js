@@ -389,6 +389,14 @@ const FRAG = /* glsl */`
         base = mix(stalk, clubC, club);
         flecks = club * smoothstep(0.66, 0.74, fbm(vec3(s * 60.0, ang * 6.0, 2.0))) * 0.6;
       }
+      // the joint: near the head the limb wears the head's own skin (same red, same teal mottling), then hands over to its own colour
+      float jw = 1.0 - smoothstep(0.0, part == ${P_ARM} ? 0.16 : 0.4, f);
+      vec3 hb = mix(RED, RED2, smoothstep(0.35, 0.75, fbm(vL * vec3(7.0, 9.0, 9.0))));
+      float hmj = fbm(vec3(vL.x * 45.0, vL.y * 45.0, vL.z * 25.0) + 3.0);
+      vec3 grj = mix(vec3(0.05, 0.11, 0.1), vec3(0.22, 0.32, 0.28), smoothstep(0.4, 0.7, hmj));
+      hb = mix(hb, grj * 1.5, smoothstep(0.36, 0.56, hmj) * 0.8 * smoothstep(-0.34, -0.2, vL.x));
+      base = mix(base, hb, (part == ${P_ARM} ? jw * jw : jw) * 0.94);
+      flecks *= 1.0 - jw;
       spec = 0.32; gloss = 30.0;
     } else if (part == ${P_HOOK}) {
       // hook: bone white, a little pink at the root, glossy
@@ -454,6 +462,16 @@ const FRAG = /* glsl */`
       glit = smoothstep(0.93, 0.995, g) * (0.25 + 0.75 * wrap) * (0.4 + flecks);
     }
     col += vec3(1.0, 0.96, 0.95) * (sp * (0.35 + flecks) + glit * 0.9);
+    // dew: a few tiny drops of skin catch the light, flash and fade one by one (soft glitter that the bloom turns into sparkle)
+    if (part != ${P_EYE} && part != ${P_INNER} && part != ${P_HOOK}) {
+      vec3 dq = q * 230.0; vec3 cell = floor(dq);
+      float rn = h3(cell), rn2 = h3(cell + 7.7);
+      float on = step(0.955, rn);                                   // about 3 in 100 cells carry a drop
+      float tw = pow(0.5 + 0.5 * sin(uTime * (0.8 + 1.6 * rn2) + rn * 40.0 + dot(V, vec3(5.0, 3.0, 2.0)) * 3.0), 5.0);
+      float disc = smoothstep(0.42, 0.0, length(fract(dq) - 0.5));
+      float dew = on * tw * disc * (0.25 + 0.75 * wrap) * (1.0 - underK * 0.8);
+      col += mix(vec3(1.0, 0.97, 0.9), vec3(0.8, 0.92, 1.0), rn2) * dew * 3.0;
+    }
 
     if (part == ${P_EYE}) {
       // wet glass: the cornea mirrors the bright water above and the dark below, strongest at grazing angles
@@ -476,7 +494,7 @@ const FRAG = /* glsl */`
    // arms sit in the shadow of the mantle (close-ups: dark teal)
     if (part == ${P_ARM} || part == ${P_TENT}) {
       float far = smoothstep(3.0, 8.0, length(uCamPos - vW));
-      col *= 0.42 + 0.75 * pow(max(dot(N, V), 0.0), 0.9) + 0.0 * far;   // round limbs: they darken toward their edges
+      col *= mix(1.0, 0.42 + 0.75 * pow(max(dot(N, V), 0.0), 0.9), smoothstep(0.0, 0.2, vUv.x)) + 0.0 * far;   // round limbs darken toward their edges, but not at the joint with the head
     }
     // torch from the cursor
     col *= 1.0 + uTorch * 0.25;
@@ -760,8 +778,8 @@ export function createSquid() {
   function targetChain(L, li, sim) {
     const isT = L.kind === 'tent', T = sim.tg, n = sim.n;
     const ca = Math.cos(L.ang), sa = Math.sin(L.ang);
-    const rootR = isT ? 0.03 : 0.064;
-    T[0].set(isT ? -0.285 : -0.298, ca * rootR * 1.12 + 0.012, sa * rootR * 0.95);
+    const rootR = isT ? 0.03 : 0.052;   // limbs start INSIDE the head and leave through its tip, so there is no cut-off end to see
+    T[0].set(isT ? -0.24 : -0.235, ca * rootR * 1.12 + 0.012, sa * rootR * 0.95);
     const rad = tA.set(0, ca, sa), perp = tB.set(0, -sa, ca), seg = L.len / n, dir = tT;
     for (let i = 1; i <= n; i++) {
       const s = i / n;
@@ -911,7 +929,7 @@ export function createSquid() {
     // tentacle: slightly thicker where it leaves the head, thin stalk, leaf club
     const cu = cl((s - 0.83) / 0.17, 0, 1);
     const club = cu > 0 ? Math.pow(Math.sin(Math.pow(cu, 0.62) * Math.PI), 0.75) : 0;
-    let r = L.r1 + (L.r0 - L.r1) * Math.exp(-s * 15) + 0.006 * Math.exp(-s * 70);   // a fleshy cuff that tapers smoothly into the stalk
+    let r = L.r1 + (L.r0 - L.r1) * Math.exp(-s * 15) + 0.006 * Math.exp(-s * 70) + (L.kind === 'tent' ? 0.012 * Math.exp(-s * 30) : 0);   // a fleshy cuff that tapers smoothly into the stalk
     r *= 1 - ss(0.95, 1.0, s) * 0.7;
     const teeth = 1 + 0.16 * club * Math.pow(0.5 + 0.5 * Math.sin(s * 900), 3);   // toothed edge
     return { r, w: (1 + club * 5.2) * teeth, h: 1 - club * 0.62, club };
@@ -1047,18 +1065,18 @@ export function createSquid() {
     const before = Math.floor(Q.sc || 0);
     Q.sc = (Q.sc || 0) + dt / (Q.period || 6.5);
     if (Math.floor(Q.sc) !== before) {
-      Q.period = 5.6 + Math.random() * 2.6 - Q.agit * 1.5;
+      Q.period = 4.7 + Math.random() * 2.2 - Q.agit * 1.3;   // a little quicker strokes
       strokeAmp = 0.7 + Math.random() * 0.4; strokeSeed = Math.random() * TAU;
     }
     Q.cyc = Q.sc % 1;
-    Q.ph += dt / 2.5 * TAU * (1 + Q.jetE * 1.2) * (1 + 0.12 * Math.sin(t * 0.23));
+    Q.ph += dt / 2.15 * TAU * (1 + Q.jetE * 1.2) * (1 + 0.12 * Math.sin(t * 0.23));
     const o = openAt(Q.cyc) * strokeAmp;
     const squeeze = ss(0.28, 0.4, Q.cyc) * (1 - ss(0.46, 0.75, Q.cyc)) * strokeAmp;
     Q.pulse = lp(Q.pulse, Math.max(squeeze * 0.8 + 0.08 * (0.5 + 0.5 * Math.sin(Q.ph)), Q.jetE), k1(dt, 6));
     Q.slack = lp(Q.slack, o, k1(dt, 0.9));
     Q.jetFlow = lp(Q.jetFlow || 0, squeeze + Q.jetE, k1(dt, 5));
     // the body is a mass in water: the jet and the closing arms push it, drag slows it, open arms brake it
-    const thrust = 0.11 + squeeze * (0.75 + Q.jetE * 1.6) + Q.agit * 0.2 + 0.03 * Q.finAmp;
+    const thrust = 0.15 + squeeze * (1.0 + Q.jetE * 1.6) + Q.agit * 0.2 + 0.03 * Q.finAmp;
     const dragK = 0.42 + 0.5 * o;
     const v0 = Q.speed;
     Q.speed += (thrust - dragK * Q.speed) * dt;
