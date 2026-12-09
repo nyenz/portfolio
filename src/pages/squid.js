@@ -106,13 +106,16 @@ renderer.setAnimationLoop((now) => {
 
   // rack focus: the focal plane eases to the squid's distance, so zooming briefly softens, then sharpens
   focus += (camera.position.distanceTo(target) - focus) * (1 - Math.exp(-dt * 2.2));
-  post.dof.uniforms.uFocus.value = focus;
+  post.dof.uniforms.uFocus.value = window.__fixFocus || focus;
   post.bloom.strength = 0.85 * (isTouch ? 0.85 : 1);
   post.bloom.radius = 0.85; post.bloom.threshold = 0.66;   // soft glow that blurs edges (the reference video is soft)   // soft glow like the reference
   LENS.uniforms.uTime.value = time;
   post.composer.render(dt);
 });
-window.__squid = { squid, camera, controls, target, post, snapFocus() { focus = camera.position.distanceTo(target); }, advance(t) { pendingT += t; },
+// test hook: run the swim forward right now, without drawing
+function simNow(t) { while (t > 1e-6) { const h = Math.min(1 / 60, t); t -= h; time += h; U.uTime.value = time;
+  squid.update(h, { anchor: target, camera, idle: 0, pointerX: 0, pointerY: 0, pointerPx: -1e4, pointerPy: -1e4, pointerSpeed: 0, exit: 0 }); } }
+window.__squid = { squid, camera, controls, target, post, simNow, snapFocus() { focus = camera.position.distanceTo(target); }, advance(t) { pendingT += t; },
   view(name) {
     // fixed views to compare against the reference pictures
     const q = squid.group.children[0].quaternion, d = new THREE.Vector3();

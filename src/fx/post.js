@@ -238,7 +238,7 @@ export class DofPass extends Pass {
     const dw = Math.max(2, Math.round(w * this.depthScale)), dh = Math.max(2, Math.round(h * this.depthScale));
     this.depthRT.setSize(dw, dh);
     this.uniforms.uRes.value.set(w, h);
-    this.uniforms.uAper.value = 0.03 * h; this.uniforms.uMax.value = Math.max(6, 0.016 * h);
+    this.uniforms.uAper.value = 0.06 * h; this.uniforms.uMax.value = Math.max(8, 0.03 * h);
   }
   render(renderer, writeBuffer, readBuffer) {
     const cam = this.camera, keep = cam.layers.mask, prev = renderer.getRenderTarget();
