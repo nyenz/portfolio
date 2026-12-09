@@ -466,11 +466,11 @@ const FRAG = /* glsl */`
     if (part != ${P_EYE} && part != ${P_INNER} && part != ${P_HOOK}) {
       vec3 dq = q * 230.0; vec3 cell = floor(dq);
       float rn = h3(cell), rn2 = h3(cell + 7.7);
-      float on = step(0.915, rn);                                   // about 3 in 100 cells carry a drop
+      float on = step(0.985, rn);                                   // about 3 in 100 cells carry a drop
       float tw = pow(0.5 + 0.5 * sin(uTime * (0.8 + 1.6 * rn2) + rn * 40.0 + dot(V, vec3(5.0, 3.0, 2.0)) * 3.0), 5.0);
       float disc = smoothstep(0.42, 0.0, length(fract(dq) - 0.5));
       float dew = on * tw * disc * (0.25 + 0.75 * wrap) * (1.0 - underK * 0.8);
-      col += mix(vec3(1.0, 0.97, 0.9), vec3(0.8, 0.92, 1.0), rn2) * dew * 4.2;
+      col += mix(vec3(1.0, 0.97, 0.9), vec3(0.8, 0.92, 1.0), rn2) * dew * 2.6;
     }
 
     if (part == ${P_EYE}) {
@@ -545,7 +545,8 @@ export function createSquid() {
   // tentacles: from between the lowest arm pair, thin red/white banded stalk, leaf-shaped club
   // (last 28%) about 5x the stalk width, with a row of large teeth along one edge.
   const RAD = 14;
-  const BODY_LEN = 1.9;              // world size of the body (collar to fin tip)
+  const TEMPO = 1.45;
+const BODY_LEN = 1.9;              // world size of the body (collar to fin tip)
   const specs = [];
   const ARMN = 8;
   for (let i = 0; i < ARMN; i++) {
@@ -764,7 +765,7 @@ export function createSquid() {
   // tentacles differ a lot (they hang free), arms only a little (they are held as one bundle).
   specs.forEach((L, li) => {
     const sm = sims[li], r = (k) => { const x = Math.sin((li + 1) * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x); };
-    if (L.kind === 'tent') { const sd = L.side > 0 ? 1 : -1; sm.dk = 1 + 0.16 * sd; sm.fr = 1 + 0.2 * sd; sm.ph = sd > 0 ? 0.0 : 2.1; sm.wk = 1 + 0.13 * sd; sm.am = 1 + 0.16 * sd; sm.cu = 0.09; }
+    if (L.kind === 'tent') { const sd = L.side > 0 ? 1 : -1; sm.dk = 1 + 0.16 * sd; sm.fr = 1 + 0.2 * sd; sm.ph = sd > 0 ? 0.0 : 2.1; sm.wk = 1 + 0.13 * sd; sm.am = 1 + 0.16 * sd; sm.cu = 0.12; }
     else { sm.dk = 0.95 + 0.1 * r(1); sm.fr = 0.94 + 0.12 * r(2); sm.ph = 0.5 * (r(3) - 0.5); sm.wk = 0.97 + 0.06 * r(4); sm.am = 0.93 + 0.14 * r(5); sm.cu = 0.02; }
   });
   let simAcc = 0, strokeAmp = 1, strokeSeed = 0, curSim = null;
@@ -790,11 +791,11 @@ export function createSquid() {
         const o = openAt(Q.cyc - 0.16 * s - 0.035 * Math.cos(L.ang) - 0.012 * sim.ph) * strokeAmp * sim.am;   // base first, dorsal arms a touch ahead of ventral
         const idle = 0.04 + 0.16 * (1 - ss(0.0, 0.3, s));
         out = idle + o * (0.62 * ss(0.02, 0.34, s) - 0.78 * ss(0.4, 1.0, s));
-        lat = (0.04 + 0.1 * o) * s * Math.sin(Q.t * 0.55 * sim.fr - s * 2.4 + strokeSeed * 0.3 + sim.ph);   // nearly the same slow twist; each arm a touch off
+        lat = (0.04 + 0.1 * o) * s * Math.sin(Q.tt * 0.55 * sim.fr - s * 2.4 + strokeSeed * 0.3 + sim.ph);   // nearly the same slow twist; each arm a touch off
       } else {
         // tentacle: leaves the head in a smooth arc (out, then back); beyond that the muscles only hold it, water does the rest
-        lat = L.side * 0.04 * ss(0.0, 0.2, s) + sim.cu * ss(0.08, 0.9, s) * Math.sin(Q.t * 0.23 * sim.fr + sim.ph * 2.0 - s * 1.7);
-        out = 0.03 + 0.5 * Math.exp(-s * 16) + 0.5 * sim.cu * ss(0.08, 0.9, s) * Math.sin(Q.t * 0.17 * sim.fr + sim.ph * 3.0 + 1.0 - s * 1.2);   // its own slow curl, different for each
+        lat = L.side * 0.04 * ss(0.0, 0.2, s) + sim.cu * ss(0.08, 0.9, s) * Math.sin(Q.tt * 0.23 * sim.fr + sim.ph * 2.0 - s * 1.7);
+        out = 0.03 + 0.5 * Math.exp(-s * 16) + 0.5 * sim.cu * ss(0.08, 0.9, s) * Math.sin(Q.tt * 0.17 * sim.fr + sim.ph * 3.0 + 1.0 - s * 1.2);   // its own slow curl, different for each
       }
       const co = Math.cos(out), so = Math.sin(out), cl2 = Math.cos(lat), sl = Math.sin(lat);
       dir.set(-co * cl2, 0, 0).addScaledVector(perp, co * sl).addScaledVector(rad, so).normalize();
@@ -806,14 +807,14 @@ export function createSquid() {
   // the water's own velocity at a point (holder space)
   const vUpH = new THREE.Vector3(), vSideH = new THREE.Vector3(), vLat = new THREE.Vector3();
   function waterAt(p, lx, rr, out) {
-    const t = Q.t, v = Q.speed * 0.95;
+    const t = Q.tt, v = Q.speed * 0.95;
     out.copy(fwdH).multiplyScalar(-v);                                  // it streams back past the swimming body
     out.addScaledVector(fwdH, -Q.jetFlow * 1.1 * Math.exp(-rr * rr / 0.012) * ss(0.1, -0.5, lx));   // the jet from the funnel
     const k = 0.8, a = (0.045 + 0.03 * Q.slack) * curSim.am;                           // slow eddies: nothing is ever quite still
     // the wake: the fin and mantle shed swirls that roll back behind the squid as a travelling side-to-side wave.
     // Trailing limbs ride it: the sway starts at the head and runs down to the tips (the wave plane turns slowly).
     const dd = Math.max(-(lx + 0.3), 0), amp = (0.36 + 0.5 * Q.speed) * (0.25 + 0.75 * ss(0.0, 1.3, dd)) * (0.7 + 0.3 * Q.finAmp);
-    const cs = curSim, th = 3.0 * dd * cs.wk - Q.ph * 0.5 * cs.fr + 2.4 * vL.z + cs.ph, gm = 0.35 * Math.sin(t * 0.13 * cs.fr + cs.ph);
+    const cs = curSim, th = 3.0 * dd * cs.wk - Q.ph * 0.8 * cs.fr + 2.4 * vL.z + cs.ph, gm = 0.35 * Math.sin(t * 0.13 * cs.fr + cs.ph);
     vLat.copy(vUpH).multiplyScalar(Math.cos(gm)).addScaledVector(vSideH, Math.sin(gm));
     out.addScaledVector(vLat, amp * cs.am * Math.sin(th));
     out.addScaledVector(vSideH, 0.35 * amp * Math.cos(th * 0.8 + 1.0));
@@ -1018,7 +1019,7 @@ export function createSquid() {
       hv.crossVectors(hd, ht).normalize();
       const tl = tmp.crossVectors(hv, hd).normalize();
       sBasis.makeBasis(tl, hd, hv);
-      if (h.swivel) sBasis.multiply(sm4.makeRotationY(1.4 * Math.sin(Q.t * 0.35 + h.ph)));   // free to turn on its stalk
+      if (h.swivel) sBasis.multiply(sm4.makeRotationY(1.4 * Math.sin(Q.tt * 0.35 + h.ph)));   // free to turn on its stalk
       sScale.set(size, size, size);
       sm4.copy(sBasis).scale(sScale).setPosition(hc);
       claws.setMatrixAt(k, sm4);
@@ -1053,7 +1054,8 @@ export function createSquid() {
   /* one step of the swim */
   function step(dt, ctx) {
     Q.t += dt; Q.modeT += dt;
-    const t = Q.t;
+    Q.tt = (Q.tt || 0) + dt * TEMPO;   // body-rhythm clock: every slow sway, curl and drift runs on it, so a faster swim speeds up the parts too
+    const t = Q.tt;
     const wantIdle = ctx.idle > 7;
     if (!wantIdle && Q.mode === 'idle') { Q.mode = 'cruise'; Q.modeT = 0; }
     Q.agit = lp(Q.agit, ctx.agitate || 0, k1(dt, (ctx.agitate || 0) > Q.agit ? 6 : 0.8));
@@ -1113,10 +1115,10 @@ export function createSquid() {
     body.quaternion.copy(qBody).multiply(qTmp.setFromEuler(eul));
     // the whole body bobs forward on each push
     body.position.set(Q.surge, 0, 0).applyQuaternion(body.quaternion);
-    body.position.x += 0.03 * Math.sin(Q.t * 0.23) + 0.015 * Math.sin(Q.t * 0.61 + 1);   // it drifts and bobs with the water
-    body.position.y += 0.045 * Math.sin(Q.t * 0.31 + 1.0) + 0.02 * Math.sin(Q.t * 0.77);
-    body.position.z += 0.03 * Math.sin(Q.t * 0.19 + 2.0);
-    updateFin(Q.t);
+    body.position.x += 0.03 * Math.sin(Q.tt * 0.23) + 0.015 * Math.sin(Q.tt * 0.61 + 1);   // it drifts and bobs with the water
+    body.position.y += 0.045 * Math.sin(Q.tt * 0.31 + 1.0) + 0.02 * Math.sin(Q.tt * 0.77);
+    body.position.z += 0.03 * Math.sin(Q.tt * 0.19 + 2.0);
+    updateFin(Q.tt);
     updateLimbs(dt);
   }
 

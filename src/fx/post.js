@@ -193,14 +193,14 @@ export class DofPass extends Pass {
       tDiffuse: { value: null }, tDepth: { value: this.depthRT.depthTexture },
       uNear: { value: camera.near }, uFar: { value: camera.far },
       uFocus: { value: 6 }, uAper: { value: 30 }, uMax: { value: 14 }, uRes: { value: new THREE.Vector2(1, 1) },
-      uBright: { value: 1.6 },
+      uBright: { value: 1.6 }, uTime: { value: 0 }, uSpark: { value: 5.0 },
     };
     this.material = new THREE.ShaderMaterial({
       uniforms: this.uniforms, defines: { TAPS: taps },
       vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
       fragmentShader: /* glsl */`
         #include <packing>
-        uniform sampler2D tDiffuse, tDepth; uniform float uNear, uFar, uFocus, uAper, uMax, uBright; uniform vec2 uRes;
+        uniform sampler2D tDiffuse, tDepth; uniform float uNear, uFar, uFocus, uAper, uMax, uBright, uTime, uSpark; uniform vec2 uRes;
         varying vec2 vUv;
         float dist(vec2 uv){
           float d = texture2D(tDepth, uv).x;
@@ -227,7 +227,12 @@ export class DofPass extends Pass {
             float behind = (ds > d0 + 0.05) ? smoothstep(0.0, 1.0, c0 / max(r, 0.5)) : 1.0;
             vec3 col = texture2D(tDiffuse, uv).rgb;
             float lum = dot(col, vec3(0.299, 0.587, 0.114));
-            float w = reach * behind * (1.0 + uBright * lum * lum);   // bright highlights bloom into discs
+            // dew glitter: a bright speck that is out of focus becomes a soft disc that twinkles by itself (in focus it stays a clean point)
+            vec2 cellp = floor(uv * uRes / 5.0);
+            float hh = fract(sin(dot(cellp, vec2(12.9898, 78.233))) * 43758.5453);
+            float tw = pow(0.5 + 0.5 * sin(uTime * (0.9 + 2.2 * hh) + hh * 50.0), 4.0);
+            float spk = smoothstep(0.5, 0.85, lum) * smoothstep(1.0, 4.0, cs) * (0.15 + tw);
+            float w = reach * behind * (1.0 + uBright * lum * lum + uSpark * spk);   // bright highlights bloom into discs
             acc += col * w; wsum += w;
           }
           gl_FragColor = vec4(acc / wsum, 1.);
@@ -250,7 +255,7 @@ export class DofPass extends Pass {
     renderer.render(this.scene, cam);
     cam.layers.mask = keep;
     renderer.setRenderTarget(prev);
-    this.uniforms.tDiffuse.value = readBuffer.texture;
+    this.uniforms.tDiffuse.value = readBuffer.texture; this.uniforms.uTime.value = (performance.now() / 1000) % 1000;
     this.uniforms.uNear.value = cam.near; this.uniforms.uFar.value = cam.far;
     renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
     this.fsQuad.render(renderer);
