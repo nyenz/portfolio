@@ -336,6 +336,7 @@ function eyeTexture() {   // top rows = outward pole: black pupil, teal iris, go
 /* koi vertex shaders (verbatim; per-fish attributes became shared uniforms) */
 const KOI_VS_PARS = /* glsl */`
 uniform float uPh, uAmp, uBend, uPl, uPr, uSpread, uMouth, uGill, uEyeY, uEyeP;
+varying vec3 vWp;
 varying vec2 vBodyUv;
 varying float vFishIdx;
 varying float vMouthIn;
@@ -429,12 +430,24 @@ const KOI_VS_BEGIN = /* glsl */`
   #endif
   p.z += koiLat(0.5 - p.x);
   transformed = p;
+  vWp = (modelMatrix * vec4(p, 1.0)).xyz;
 }
 `;
 
 const FS_PARS = `
 uniform vec3 uC0, uC1, uC2, uCBelly, uCSheen, uF0, uF1, uF2, uHi, uSumi;
-uniform float uHiCov, uSumiCov, uSeed;
+uniform float uHiCov, uSumiCov, uSeed, uTc;
+varying vec3 vWp;
+// caustics: the bright web of light that sunlight makes through moving water; it slides over the fish
+float caus(vec2 p, float t){
+  vec2 q = p * 1.5; float s = 0.;
+  for (int n = 0; n < 2; n++) {
+    float k = float(n) + 1.;
+    q += vec2(sin(q.y * .8 + t * .5 * k), cos(q.x * .8 - t * .42 * k)) * .6;
+    s += smoothstep(.5, 1., .5 + .5 * sin(q.x * 1.25 + k) * sin(q.y * 1.25));
+  }
+  return clamp(s * .55, 0., 1.);
+}
 float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
   return mix(mix(h21(i), h21(i + vec2(1., 0.)), f.x), mix(h21(i + vec2(0., 1.)), h21(i + vec2(1., 1.)), f.x), f.y); }
@@ -461,7 +474,7 @@ col = mix(col, uC2, smoothstep(.4, .95, bs));
   float suM = smoothstep(sthr, sthr + .03, sv) * smoothstep(.17, .24, bs) * (1. - smoothstep(.7, .8, bs));
   vec3 hic = uHi * (.9 + .22 * f2(pu * 3.)) ;
   col = mix(col, hic, hiM);
-  col = mix(col, uSumi * (.8 + .5 * f2(pv * 4.)), suM * .95);
+  col = mix(col, uSumi * (.7 + .3 * f2(pv * 4.)), suM * .97);
 }
 col = mix(col, uCBelly, smoothstep(-.1, -.9, cth) * .75);
 col *= 1. - .22 * smoothstep(.4, 1., cth);
@@ -483,13 +496,19 @@ const BODY_POST = `
   float nl = dot(geometryNormal, Lv), wrapL = max(0., (nl + .55) / 1.55) - max(0., nl);
   reflectedLight.directDiffuse += diffuseColor.rgb * directLight.color * wrapL * .35 * vec3(.85, .8, 1.);
   float fr = pow(1. - clamp(dot(geometryNormal, normalize(vViewPosition)), 0., 1.), 3.);
-  reflectedLight.indirectSpecular += mix(uCSheen, uC1, .5) * fr * .55;                // colour-shift toward the silhouette
+  reflectedLight.indirectSpecular += mix(uCSheen, uC1, .5) * fr * .3;                 // colour-shift toward the silhouette
+  vec3 upV = normalize((viewMatrix * vec4(0., 1., 0., 0.)).xyz);
+  float cw = 0.35 + 0.65 * max(dot(geometryNormal, upV), 0.);
+  float cs = caus(vWp.xz * 1.5 + vWp.y * .25, uTc * .5) * cw;
+  reflectedLight.directDiffuse += diffuseColor.rgb * cs * 1.1 * vec3(.9, 1., 1.);
+  reflectedLight.indirectSpecular += cs * vec3(.55, .75, .8) * .12;
 }`;
 const FIN_MAP = `
 vec4 ft = texture2D(map, vMapUv); float fu = vFinEdge;
 vec3 fc = mix(uF0, uF1, smoothstep(0., .55, fu));
 fc = mix(fc, uF2, smoothstep(.55, 1., fu));
-fc = mix(fc * 1.08 + .04, fc * .72, ft.g * .9);                                        // darker rays, lighter membrane
+fc = mix(fc * 1.08 + .04, fc * .72, ft.g * .9);
+fc *= 1. + .5 * caus(vWp.xz * 1.5 + vWp.y * .25, uTc * .5);                                        // darker rays, lighter membrane
 diffuseColor.rgb = fc;
 diffuseColor.a = opacity * ft.a * (1. - .25 * smoothstep(.55, 1., fu));`;
 
@@ -497,12 +516,12 @@ diffuseColor.a = opacity * ft.a * (1. - .25 * smoothstep(.55, 1., fu));`;
 /* ============ BUILD ============ */
 // colourways (head / mid / rear body, belly, sheen, then fin root -> mid -> margin, red, black, how much red, how much black)
 export const KOI_PAL = {
-  kohaku: { c0: '#d9d4ca', c1: '#d6d1c7', c2: '#dad5cb', belly: '#f1eee8', sheen: '#ffe2cf', f0: '#ef6a2a', f1: '#f2d8c4', f2: '#ece8e1', hi: '#d12a0c', sumi: '#141416', hiCov: 0.86, sumiCov: 0.0 },
-  sanke:  { c0: '#d9d4ca', c1: '#d6d1c7', c2: '#dad5cb', belly: '#f1eee8', sheen: '#ffe2cf', f0: '#ee6428', f1: '#f0dccb', f2: '#ece8e1', hi: '#d52e0e', sumi: '#121214', hiCov: 0.78, sumiCov: 0.74 },
-  showa:  { c0: '#e5e0d8', c1: '#e3ded6', c2: '#e6e1d9', belly: '#ebe7e0', sheen: '#ffd9c0', f0: '#26262a', f1: '#cfc9c2', f2: '#e6e1d9', hi: '#cc280a', sumi: '#0f0f11', hiCov: 0.7, sumiCov: 0.88 },
+  kohaku: { c0: '#d9d4ca', c1: '#d6d1c7', c2: '#dad5cb', belly: '#f1eee8', sheen: '#ffe2cf', f0: '#ef6a2a', f1: '#f2d8c4', f2: '#ece8e1', hi: '#bf200a', sumi: '#141416', hiCov: 0.86, sumiCov: 0.0 },
+  sanke:  { c0: '#d9d4ca', c1: '#d6d1c7', c2: '#dad5cb', belly: '#f1eee8', sheen: '#ffe2cf', f0: '#ee6428', f1: '#f0dccb', f2: '#ece8e1', hi: '#c4240b', sumi: '#121214', hiCov: 0.78, sumiCov: 0.88 },
+  showa:  { c0: '#e5e0d8', c1: '#e3ded6', c2: '#e6e1d9', belly: '#ebe7e0', sheen: '#ffd9c0', f0: '#26262a', f1: '#cfc9c2', f2: '#e6e1d9', hi: '#b81e08', sumi: '#0f0f11', hiCov: 0.7, sumiCov: 0.88 },
 };
 export function createFish({ palette = 'sanke', seed = 2.3, size = 2.6 } = {}) {
-const SH = { uPh: { value: 0 }, uAmp: { value: .03 }, uBend: { value: 0 }, uPl: { value: 0 }, uPr: { value: 1.5 }, uSpread: { value: .7 }, uMouth: { value: 0 }, uGill: { value: 0 }, uEyeY: { value: 0 }, uEyeP: { value: 0 } };
+const SH = { uTc: { value: 0 }, uPh: { value: 0 }, uAmp: { value: .03 }, uBend: { value: 0 }, uPl: { value: 0 }, uPr: { value: 1.5 }, uSpread: { value: .7 }, uMouth: { value: 0 }, uGill: { value: 0 }, uEyeY: { value: 0 }, uEyeP: { value: 0 } };
 const C3 = () => ({ value: new THREE.Color() });
 const PAINT = { uHi: C3(), uSumi: C3(), uHiCov: { value: 0.5 }, uSumiCov: { value: 0.3 }, uSeed: { value: 0 }, uC0: C3(), uC1: C3(), uC2: C3(), uCBelly: C3(), uCSheen: C3(), uF0: C3(), uF1: C3(), uF2: C3() };
 const shared = Object.assign({ uDorsalFold: { value: [0] }, uFinLong: { value: [0.6] } }, SH, PAINT);   // uFinLong = the koi code's long flowing-fin mode
@@ -545,11 +564,28 @@ for (const m of [new THREE.Mesh(koiBodyGeo(), bodyMat), fins, new THREE.Mesh(koi
   const wrap = (x) => Math.atan2(Math.sin(x), Math.cos(x));
   function update(dt, ctx = {}) {
     const anchor = ctx.anchor || st.pos, reach = ctx.reach || 8;
-    st.t += dt; dt = Math.min(dt, 0.05);
+    st.t += dt; dt = Math.min(dt, 0.05); SH.uTc.value += dt;
+    st.cool = Math.max(0, (st.cool || 0) - dt);
     if (!st.wpInit) { st.pos.copy(anchor).add(new V(-reach * 0.6, 0, reach * 0.2)); pickWaypoint(anchor, reach); st.wpInit = true; }
     st.wpT -= dt; st.modeT -= dt;
     const toW = new V().subVectors(st.wp, st.pos), dist = Math.hypot(toW.x, toW.z);
-    if (dist < size * 0.7 || st.wpT < 0) pickWaypoint(anchor, reach);
+    if (st.curious > 0 && ctx.lure) {   // curious: follow the pointer slowly, then hover close to it
+      st.wp.set(ctx.lure.x, anchor.y, ctx.lure.z);
+      const dl = Math.hypot(ctx.lure.x - st.pos.x, ctx.lure.z - st.pos.z);
+      st.mode = 'swim'; st.modeT = Math.max(st.modeT, 0.6); st.vT = dl < size * 1.6 ? 0.1 : 0.45;
+    } else if (dist < size * 0.7 || st.wpT < 0) pickWaypoint(anchor, reach);
+    // the pointer: a slow pointer nearby makes it curious (it comes over and hovers); a fast one startles it (C-start away)
+    if (ctx.lure && st.cool <= 0) {
+      const dl = Math.hypot(ctx.lure.x - st.pos.x, ctx.lure.z - st.pos.z), sp = ctx.lureSpeed || 0;
+      if (dl < size * 2.2 && sp > 1.4) {
+        const away = Math.atan2(-(st.pos.z - ctx.lure.z), st.pos.x - ctx.lure.x);   // heading that points away from the pointer
+        st.wp.set(st.pos.x + Math.cos(away) * 6, st.pos.y, st.pos.z - Math.sin(away) * 6); st.wpT = 5;
+        st.mode = 'swim'; st.modeT = rs(2, 3); st.vT = 1.25; st.v = Math.max(st.v, 0.9); st.cool = 4; st.startle = 0.5;
+      } else if (dl < size * 3.2 && dl > size * 0.9 && sp < 0.5 && Math.random() < dt * 0.6) {
+        st.wp.set(ctx.lure.x, anchor.y, ctx.lure.z); st.wpT = 4; st.vT = 0.45; st.cool = 2.5; st.curious = 4;
+      }
+    }
+    st.startle = Math.max(0, (st.startle || 0) - dt); st.curious = Math.max(0, (st.curious || 0) - dt);
     // soft wall: far from the anchor, aim back at it
     const off = Math.hypot(st.pos.x - anchor.x, st.pos.z - anchor.z);
     if (off > reach * 1.25) { st.wp.copy(anchor); st.wpT = 5; }
@@ -575,8 +611,8 @@ for (const m of [new THREE.Mesh(koiBodyGeo(), bodyMat), fins, new THREE.Mesh(koi
     const vmax = Math.max(st.v, 0.25);
     const wMax = Math.min(2.2, vmax / 0.3 * 0.9);                                 // rad/s, v / radius
     // small corrections are slow and soft; only a big change of heading uses the quick C-bend turn
-    const big = Math.abs(err) > 1.1;
-    const target = Math.max(-wMax, Math.min(wMax, err * (big ? 2.2 : 0.55))) * (0.35 + 0.65 * Math.min(1, st.v / 0.4)) * (big ? 1 : 0.55);
+    const big = Math.abs(err) > 1.1 || st.startle > 0;
+    const target = Math.max(-wMax, Math.min(wMax, err * (big || st.startle > 0 ? 2.6 : 0.55))) * (0.35 + 0.65 * Math.min(1, st.v / 0.4)) * (big || st.startle > 0 ? 1 : 0.55);
     st.yawRate = lp(st.yawRate, target, 1 - Math.exp(-dt * (Math.abs(target) > Math.abs(st.yawRate) ? 7 : 2.5)));   // fast attack, slow release
     const wob = 0.07 * st.gate * Math.sin(st.beat * Math.PI * 2 + 0.6);           // head swings against the tail
     st.yaw += st.yawRate * dt;

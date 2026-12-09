@@ -76,7 +76,15 @@ addEventListener('resize', () => {
 
 let last = performance.now(), time = 0, pendingT = 0;
 const MANUAL = params.has('manual');
-const ctx = { anchor, reach: 8 };
+const ctx = { anchor, reach: 8, lure: null, lureSpeed: 0 };
+// pointer -> a point in the water at the fish's depth (the fish reacts to it)
+const P = { x: 0, y: 0, px: 0, py: 0, speed: 0, on: false }, ray = new THREE.Raycaster(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit = new THREE.Vector3();
+addEventListener('pointermove', (e) => { P.x = (e.clientX / innerWidth) * 2 - 1; P.y = -((e.clientY / innerHeight) * 2 - 1); P.speed = Math.hypot(e.movementX || 0, e.movementY || 0) / 14; P.on = true; });
+function aimPointer() {
+  if (!P.on) { ctx.lure = null; return; }
+  plane.constant = -fish.group.position.y; ray.setFromCamera({ x: P.x, y: P.y }, camera);
+  ctx.lure = ray.ray.intersectPlane(plane, hit) ? hit : null; ctx.lureSpeed = P.speed; P.speed *= 0.9;
+}
 function step(h) { time += h; U.uTime.value = time; fish.update(h, ctx); }
 renderer.setAnimationLoop((now) => {
   let dt = Math.min((now - last) / 1000, 1 / 20);
@@ -86,7 +94,7 @@ renderer.setAnimationLoop((now) => {
   U.uTop.value.set(0x1a6f80); U.uMid.value.set(0x0a4455); U.uDeep.value.set(0x03222c); U.uFog.value.set(0x07404f);
   U.uTorch.value = 0.0;
   U.uPx.value = innerHeight * dpr / (2 * Math.tan((camera.fov * Math.PI) / 360));
-  if (dt > 0) { time += dt; U.uTime.value = time; fish.update(dt, ctx); }
+  if (dt > 0) { time += dt; U.uTime.value = time; aimPointer(); fish.update(dt, ctx); }
 
   // the camera keeps its angle but follows the fish gently
   const dl = fish.group.position.clone().sub(target).multiplyScalar(1 - Math.exp(-dt * 1.4));
@@ -103,7 +111,7 @@ renderer.setAnimationLoop((now) => {
   LENS.uniforms.uTime.value = time;
   post.composer.render(dt);
 });
-window.__fish = { fish, camera, controls, target, post, advance(t) { pendingT += t; }, snapFocus() { focus = camera.position.distanceTo(fish.group.position); }, simNow(t) { while (t > 1e-6) { const h = Math.min(1 / 60, t); t -= h; step(h); } this.snapCam(); },
+window.__fish = { ctx, fish, camera, controls, target, post, advance(t) { pendingT += t; }, snapFocus() { focus = camera.position.distanceTo(fish.group.position); }, simNow(t) { while (t > 1e-6) { const h = Math.min(1 / 60, t); t -= h; step(h); } this.snapCam(); },
   snapCam() { const dl = fish.group.position.clone().sub(target); target.add(dl); controls.target.add(dl); camera.position.add(dl); controls.update(); focus = camera.position.distanceTo(fish.group.position); },
   view(name) {   // fixed views relative to the fish: side, top, front, three-quarter
     const q = fish.group.quaternion, d = new THREE.Vector3(...({ side: [0.1, 0.12, 1], top: [0.2, 1, 0.05], front: [1, 0.15, 0.3], tq: [0.2, 0.9, 0.6], rear: [-1, 0.15, 0.4] }[name] || [0, 0, 1])).normalize().applyQuaternion(q);
