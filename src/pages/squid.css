@@ -18,3 +18,5 @@ button { font: inherit; color: inherit; }
 .sq-modes button:hover { border-color: var(--ink-2); }
 .sq-modes button.is-on { background: var(--accent); border-color: var(--accent); color: #1a0604; }
 @media (max-width: 760px) { .sq-tag { display: none; } .sq-lead { font-size: 14px; } }
+
+.fish-modes { position: fixed; left: var(--gutter); bottom: calc(var(--gutter) + env(safe-area-inset-bottom, 0px)); z-index: 2; flex-wrap: wrap; }

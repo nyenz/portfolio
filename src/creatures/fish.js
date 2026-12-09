@@ -406,7 +406,7 @@ const KOI_VS_BEGIN = /* glsl */`
     vec3 q = p - aPivot;
     float t = aFin.x, fl = uFinLong[int(0.0 + 0.5)], fu = aFin.y;
     if (t > 0.5 && t < 4.5) q *= 1.0 + fl * (t < 2.5 ? 0.95 : 0.8) * fu;             // long flowing paired fins
-    else if (t > 5.5) { q.x *= 1.0 + fl * 1.0 * fu; q.y *= 1.0 + fl * 0.4 * fu; }      // long veil tail
+    else if (t > 5.5) { q.x *= 1.0 + fl * 1.0 * fu; q.y *= 1.0 + fl * 0.75 * fu; }      // long veil tail
     else if (t < 0.5) { q.y += fl * 0.05 * fu; q.x -= fl * 0.035 * fu * (0.4 + aFin.z * 0.3 + 0.3); }
     else { q.y -= fl * 0.035 * fu; q.x -= fl * 0.03 * fu; }
     if (t > 0.5 && t < 4.5) {                                         // paired fins: fold back when fast, flare and scull when slow
@@ -520,11 +520,23 @@ export const KOI_PAL = {
   sanke:  { c0: '#d9d4ca', c1: '#d6d1c7', c2: '#dad5cb', belly: '#f1eee8', sheen: '#ffe2cf', f0: '#ee6428', f1: '#f0dccb', f2: '#ece8e1', hi: '#c4240b', sumi: '#121214', hiCov: 0.78, sumiCov: 0.88 },
   showa:  { c0: '#e5e0d8', c1: '#e3ded6', c2: '#e6e1d9', belly: '#ebe7e0', sheen: '#ffd9c0', f0: '#26262a', f1: '#cfc9c2', f2: '#e6e1d9', hi: '#b81e08', sumi: '#0f0f11', hiCov: 0.7, sumiCov: 0.88 },
 };
-export function createFish({ palette = 'sanke', seed = 2.3, size = 2.6 } = {}) {
+// betta colourways (no koi patches): the body is one flowing colour, the long fins carry the show
+Object.assign(KOI_PAL, {
+  ember: { c0: '#f05a5a', c1: '#d8264a', c2: '#9a1a48', belly: '#f59aa0', sheen: '#ffb070', f0: '#c8142f', f1: '#f0503a', f2: '#ffd9c2', hi: '#000000', sumi: '#000000', hiCov: -1, sumiCov: -1 },
+  opal:  { c0: '#2fc4c8', c1: '#5b8cf0', c2: '#a27ef0', belly: '#c3b4f7', sheen: '#8fe6f0', f0: '#4a62f0', f1: '#9a86f6', f2: '#e2defc', hi: '#000000', sumi: '#000000', hiCov: -1, sumiCov: -1 },
+});
+// how each kind swims: speed range (BL/s), beat frequency = f0 + f1 * speed (Hz), tail-beat size, body proportions, fin length mode
+const KINDS = {
+  koi:   { v: [0.55, 0.95], f0: 1.2, f1: 2.0, amp: 0.07, fin: 0.6, scale: [1, 1, 1], glide: [0.7, 1.7], swimT: [3, 6], pect: 1 },
+  // betta: a small slow swimmer that hovers and sculls with its paired fins; the huge veil tail and dorsal billow behind it
+  betta: { v: [0.22, 0.45], f0: 0.7, f1: 1.6, amp: 0.045, fin: 2.4, scale: [0.72, 0.9, 0.9], glide: [1.2, 2.8], swimT: [2, 4], pect: 1.6 },
+};
+export function createFish({ palette = 'sanke', type = 'koi', seed = 2.3, size = 2.6 } = {}) {
+  const K = KINDS[type] || KINDS.koi;
 const SH = { uTc: { value: 0 }, uPh: { value: 0 }, uAmp: { value: .03 }, uBend: { value: 0 }, uPl: { value: 0 }, uPr: { value: 1.5 }, uSpread: { value: .7 }, uMouth: { value: 0 }, uGill: { value: 0 }, uEyeY: { value: 0 }, uEyeP: { value: 0 } };
 const C3 = () => ({ value: new THREE.Color() });
 const PAINT = { uHi: C3(), uSumi: C3(), uHiCov: { value: 0.5 }, uSumiCov: { value: 0.3 }, uSeed: { value: 0 }, uC0: C3(), uC1: C3(), uC2: C3(), uCBelly: C3(), uCSheen: C3(), uF0: C3(), uF1: C3(), uF2: C3() };
-const shared = Object.assign({ uDorsalFold: { value: [0] }, uFinLong: { value: [0.6] } }, SH, PAINT);   // uFinLong = the koi code's long flowing-fin mode
+const shared = Object.assign({ uDorsalFold: { value: [0] }, uFinLong: { value: [K.fin] } }, SH, PAINT);   // uFinLong = the koi code's long flowing-fin mode
 const fish = new THREE.Group(), rig = new THREE.Group();
 rig.position.x = .13; fish.add(rig);                 // rig offset: rotate about the visual centre, fins included
 
@@ -540,7 +552,7 @@ for (const m of [new THREE.Mesh(koiBodyGeo(), bodyMat), fins, new THREE.Mesh(koi
   const P0 = KOI_PAL[palette] || KOI_PAL.sanke;
   for (const [u, k] of [['uC0', 'c0'], ['uC1', 'c1'], ['uC2', 'c2'], ['uCBelly', 'belly'], ['uCSheen', 'sheen'], ['uF0', 'f0'], ['uF1', 'f1'], ['uF2', 'f2'], ['uHi', 'hi'], ['uSumi', 'sumi']]) PAINT[u].value.set(P0[k]);
   PAINT.uHiCov.value = P0.hiCov; PAINT.uSumiCov.value = P0.sumiCov; PAINT.uSeed.value = seed;
-  fish.scale.setScalar(size);
+  fish.scale.set(size * K.scale[0], size * K.scale[1], size * K.scale[2]);
 
   // ---------------------------------------------------------------- swim brain
   // Units: positions in world units; speeds in body lengths per second (BL/s), BL = `size`.
@@ -592,13 +604,13 @@ for (const m of [new THREE.Mesh(koiBodyGeo(), bodyMat), fins, new THREE.Mesh(koi
 
     // ---- swim / glide cycle (koi swim in bursts with coasting in between)
     if (st.modeT < 0) {
-      if (st.mode === 'swim') { st.mode = 'glide'; st.modeT = rs(0.7, 1.7); }
-      else { st.mode = 'swim'; st.modeT = rs(3, 6); st.vT = rs(0.55, 0.95); }
+      if (st.mode === 'swim') { st.mode = 'glide'; st.modeT = rs(K.glide[0], K.glide[1]); }
+      else { st.mode = 'swim'; st.modeT = rs(K.swimT[0], K.swimT[1]); st.vT = rs(K.v[0], K.v[1]); }
     }
     st.vT = st.vT || 0.7;
     const swimming = st.mode === 'swim';
     st.gate = lp(st.gate, swimming ? 1 : 0, 1 - Math.exp(-dt * (swimming ? 3.5 : 2.2)));   // tail-beat strength fades in and out
-    const f = 1.2 + 2.0 * st.v;                                                   // beat frequency (Hz) grows with speed
+    const f = K.f0 + K.f1 * st.v;                                                   // beat frequency (Hz) grows with speed
     st.beat += dt * f * st.gate;
     // speed: thrust from the beat, drag always; a small surge twice per beat
     const thrust = swimming ? st.vT : 0;
@@ -608,7 +620,7 @@ for (const m of [new THREE.Mesh(koiBodyGeo(), bodyMat), fins, new THREE.Mesh(koi
     // ---- steering: head leads, turn is a quick bend; max rate set by turn radius ~0.3 BL
     const want = Math.atan2(-toW.z, toW.x);                                        // yaw that points +x of the fish at the waypoint
     const err = wrap(want - st.yaw);
-    const vmax = Math.max(st.v, 0.25);
+    const vmax = Math.max(st.v, type === 'betta' ? 0.6 : 0.25);   // a betta can turn almost on the spot
     const wMax = Math.min(2.2, vmax / 0.3 * 0.9);                                 // rad/s, v / radius
     // small corrections are slow and soft; only a big change of heading uses the quick C-bend turn
     const big = Math.abs(err) > 1.1 || st.startle > 0;
@@ -626,16 +638,16 @@ for (const m of [new THREE.Mesh(koiBodyGeo(), bodyMat), fins, new THREE.Mesh(koi
     st.pos.x += Math.cos(st.yaw) * sp * dt; st.pos.z -= Math.sin(st.yaw) * sp * dt; st.pos.y += vy * size * dt;
 
     // ---- body: wave, bend, fins
-    const amp = 0.012 + 0.07 * st.gate * (0.85 + 0.3 * Math.min(1, st.v));          // tail-beat about 0.15 BL peak to peak when swimming
+    const amp = 0.012 + K.amp * st.gate * (0.85 + 0.3 * Math.min(1, st.v));          // tail-beat about 0.15 BL peak to peak when swimming
     SH.uAmp.value = amp;
     SH.uPh.value += dt * Math.PI * 2 * f * (0.15 + 0.85 * st.gate);                 // wave speed follows beat; a slow ripple in glides
     const bendT = -Math.max(-0.3, Math.min(0.3, st.yawRate * 0.15));                // C-bend toward the inside of the turn
     st.bend = lp(st.bend, bendT, 1 - Math.exp(-dt * (Math.abs(bendT) > Math.abs(st.bend) ? 12 : 3)));
     SH.uBend.value = st.bend + 0.02 * Math.sin(st.t * 0.45);
     // paired fins: flared and sculling when slow, folded back when fast; the inside fin opens in a turn
-    const slow = 1 - Math.min(1, st.v / 0.8);
+    const slow = 1 - Math.min(1, st.v / (type === 'betta' ? 0.6 : 0.8));
     SH.uSpread.value = lp(SH.uSpread.value, 0.35 + 0.6 * slow + 0.2 * Math.min(1, Math.abs(st.yawRate)), 1 - Math.exp(-dt * 3));
-    const fl = 3.2 + 2.2 * slow;
+    const fl = (3.2 + 2.2 * slow) * (type === 'betta' ? 0.8 : 1);
     SH.uPl.value += dt * (fl + 1.2 * Math.max(0, -st.yawRate)); SH.uPr.value += dt * (fl + 1.2 * Math.max(0, st.yawRate));
     shared.uDorsalFold.value[0] = lp(shared.uDorsalFold.value[0], Math.min(1, st.v / 1.1) * 0.7, 1 - Math.exp(-dt * 2));
     // breathing: gills pump all the time, the mouth opens now and then

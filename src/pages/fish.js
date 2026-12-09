@@ -59,10 +59,21 @@ const SUN = new THREE.Vector3(3, 5, 6).normalize();
 const key = new THREE.DirectionalLight(0xfff3dd, 1.4); key.position.copy(SUN).multiplyScalar(10);
 scene.add(key, new THREE.HemisphereLight(0x9fe6ee, 0x0a2a36, 0.7));
 
-const fish = createFish({ palette: params.get('koi') || 'sanke', size: 2.6 });
-fish.group.position.copy(anchor);
-scene.add(fish.group);
-fish.group.traverse((o) => o.layers.enable(1));
+const KINDS = { koi: { type: 'koi', palette: params.get('koi') || 'sanke', size: 2.6 }, ember: { type: 'betta', palette: 'ember', size: 2.2 }, opal: { type: 'betta', palette: 'opal', size: 2.2 } };
+let fish = null;
+function setFish(name) {
+  const k = KINDS[name] || KINDS.koi, old = fish;
+  fish = createFish(k);
+  fish.group.position.copy(old ? old.group.position : anchor);
+  if (old) { fish.state.pos.copy(old.state.pos); fish.state.yaw = old.state.yaw; fish.state.wpInit = false; }
+  scene.add(fish.group);
+  fish.group.traverse((o) => o.layers.enable(1));
+  if (old) { scene.remove(old.group); old.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); }); }
+  if (window.__fish) window.__fish.fish = fish;
+  document.querySelectorAll('[data-fish]').forEach((b) => b.classList.toggle('is-on', b.dataset.fish === name));
+}
+setFish(params.get('fish') || 'koi');
+document.querySelectorAll('[data-fish]').forEach((b) => b.addEventListener('click', () => setFish(b.dataset.fish)));
 
 const post = createPost(renderer, scene, camera, cfg, { dof: { layer: 1, taps: isTouch ? 16 : 28 } });
 let focus = camera.position.distanceTo(target);
