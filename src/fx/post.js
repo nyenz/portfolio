@@ -193,7 +193,7 @@ export class DofPass extends Pass {
       tDiffuse: { value: null }, tDepth: { value: this.depthRT.depthTexture },
       uNear: { value: camera.near }, uFar: { value: camera.far },
       uFocus: { value: 6 }, uAper: { value: 30 }, uMax: { value: 14 }, uRes: { value: new THREE.Vector2(1, 1) },
-      uBright: { value: 2.2 },
+      uBright: { value: 1.6 },
     };
     this.material = new THREE.ShaderMaterial({
       uniforms: this.uniforms, defines: { TAPS: taps },
@@ -214,9 +214,11 @@ export class DofPass extends Pass {
           // water behind the squid is already smooth; keep a gentle blur there so snow turns into soft discs
           if (c0 < 0.35 && d0 < uFar * 0.5) { gl_FragColor = vec4(base, 1.); return; }
           vec3 acc = base * 1.0; float wsum = 1.0;
+          // every pixel turns its sample ring by a different angle: the blur reads as soft grain, never as ghost copies of thin limbs
+          float rot = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
           float ga = 2.39996323;
           for (int i = 1; i < TAPS; i++) {
-            float fi = float(i), r = sqrt(fi / float(TAPS)) * uMax, a = fi * ga;
+            float fi = float(i), r = sqrt(fi / float(TAPS)) * uMax, a = fi * ga + rot;
             vec2 off = vec2(cos(a), sin(a)) * r / uRes;
             vec2 uv = vUv + off;
             float ds = dist(uv), cs = coc(ds);
@@ -238,7 +240,7 @@ export class DofPass extends Pass {
     const dw = Math.max(2, Math.round(w * this.depthScale)), dh = Math.max(2, Math.round(h * this.depthScale));
     this.depthRT.setSize(dw, dh);
     this.uniforms.uRes.value.set(w, h);
-    this.uniforms.uAper.value = 0.06 * h; this.uniforms.uMax.value = Math.max(8, 0.03 * h);
+    this.uniforms.uAper.value = 0.04 * h; this.uniforms.uMax.value = Math.max(5, 0.014 * h);
   }
   render(renderer, writeBuffer, readBuffer) {
     const cam = this.camera, keep = cam.layers.mask, prev = renderer.getRenderTarget();

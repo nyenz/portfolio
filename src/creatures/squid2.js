@@ -197,6 +197,16 @@ function buildHooks(list) {
 }
 
 /* ----------------------------------------------------------------- shader */
+function suckMat0Vert() {
+  return /* glsl */`
+      varying vec3 vN, vW; varying float vY;
+      void main(){
+        vY = position.y;
+        vec4 w = modelMatrix * instanceMatrix * vec4(position, 1.0);
+        vW = w.xyz; vN = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`;
+}
 const VERT = /* glsl */`
   attribute vec3 aRest; attribute float aPart; attribute vec2 aUv;
   uniform float uPulse, uFlare, uTime; uniform vec2 uBend;
@@ -209,6 +219,13 @@ const VERT = /* glsl */`
       float rim = 1.0 - smoothstep(-0.05, 0.36, p.x);
       float k = 1.0 - uPulse * 0.12 * zone + uFlare * 0.5 * rim * rim;   // the collar opens like a bell (swim video)
       p.yz *= k;
+    }
+    // funnel: swells as water is pushed through it and swings a little with the turn
+    if (aPart > 6.5 && aPart < 7.5) {
+      float fk = smoothstep(0.0, -0.14, p.x);
+      p.y = -0.125 + (p.y + 0.125) * (1.0 + 0.4 * uPulse * (0.4 + 0.6 * fk));
+      p.z *= 1.0 + 0.4 * uPulse * (0.4 + 0.6 * fk);
+      p.z += uBend.y * 4.0 * fk; p.y += 0.01 * uPulse * fk;
     }
     // the body is not a rod: it flexes a little, the tail lagging behind the head (x < -0.3 = the limbs, left alone)
     float bx = max(p.x + 0.3, 0.0), bg = bx * bx;
@@ -224,7 +241,7 @@ const VERT = /* glsl */`
 const FRAG = /* glsl */`
   precision highp float;
   uniform vec3 uCamPos, uSunD, uFog, uTop, uDeepTint;
-  uniform float uFogD, uTime, uTorch, uLook, uFin;
+  uniform float uFogD, uTime, uTorch, uLook, uFin, uPulse;
   uniform vec2 uEye;
   varying vec3 vRest, vN, vW, vL, vNL; varying float vPart; varying vec2 vUv;
 
@@ -300,6 +317,11 @@ const FRAG = /* glsl */`
         float mot = smoothstep(0.4, 0.65, fbm(vec3(vL.x * 60.0, vL.y * 60.0, vL.z * 30.0)));
         base = mix(base, mix(vec3(0.1, 0.24, 0.23), vec3(0.34, 0.5, 0.46), mot), smoothstep(0.11, 0.07, de) * 0.75);   // mottled silvery-green skin around the eye   // silvery-green skin around the eye                                         // the socket is a little darker
         flecks *= smoothstep(0.05, 0.08, de);
+      }
+      if (part == ${P_MANTLE} || part == ${P_HEAD}) {   // chromatophores: slow darker waves roll along the skin, the red deepens on each push
+        float cw = 0.5 + 0.5 * sin(vL.x * 9.0 - uTime * 0.7 + fbm(q * 3.0 + vec3(uTime * 0.05)) * 5.0);
+        base *= 1.0 - 0.16 * cw * cw * (0.4 + 0.6 * dorsal);
+        base *= mix(vec3(1.0), vec3(1.1, 0.88, 0.88), uPulse * 0.6);
       }
       if (part == ${P_FUNNEL}) { base = mix(vec3(0.3, 0.33, 0.32), vec3(0.45, 0.14, 0.17), smoothstep(0.4, 0.7, m) * 0.6); flecks *= 0.3; }   // pale grey funnel tube
     } else if (part == ${P_INNER}) {
@@ -534,12 +556,49 @@ export function createSquid() {
         row ^= 1;
       }
     } else {
-      for (let s = 0.835; s < 0.985; s += 0.0095 / L.len) for (const lat of [-0.66, -0.22, 0.22, 0.66]) {
+      for (let s = 0.835; s < 0.985; s += 0.0095 / L.len) for (const lat of [-0.74, 0.74]) {
         hookList.push({ li, s: s + (Math.abs(lat) < 0.3 ? 0.0052 / L.len : 0), side: Math.sign(lat), lat: Math.abs(lat), arm: false, k: 0.85 + Math.random() * 0.3 });
       }
       for (let s = 0.62; s < 0.8; s += 0.022 / L.len) hookList.push({ li, s, side: 1, lat: 0, arm: false, stalk: true, k: 1 });
     }
   });
+  // hooks (colossal squid): the club carries two central rows of swivelling single-claw hooks (22-25 in all);
+  // each arm carries a double central row of fixed, three-pointed hooks between the suckers.
+  const clawList = [];
+  specs.forEach((L, li) => {
+    if (L.kind === 'tent') {
+      const step = 0.0175 / L.len;
+      for (let s = 0.86, r = 0; s < 0.965; s += step, r++) for (const side of [-1, 1]) clawList.push({ li, s: s + (side > 0 ? step * 0.5 : 0), side, lat: 0.2, swivel: true, ph: Math.random() * 6.28, k: 0.9 + Math.random() * 0.2 });
+    } else {
+      for (let s = 0.1; s < 0.86;) {
+        const w = section(L, s).r;
+        for (const side of [-1, 1]) clawList.push({ li, s: s + (side > 0 ? 0.5 * w * 1.5 / L.len : 0), side, lat: 0.13, swivel: false, ph: 0, k: 0.9 + Math.random() * 0.2 });
+        s += Math.max(0.004, w * 1.5) / L.len;
+      }
+    }
+  });
+  const clawGeo = new THREE.ConeGeometry(0.4, 1.5, 6, 3); clawGeo.translate(0, 0.75, 0);
+  { const pa = clawGeo.attributes.position; for (let i = 0; i < pa.count; i++) { const y = pa.getY(i); pa.setX(i, pa.getX(i) + 0.55 * y * y); } clawGeo.computeVertexNormals(); }   // curved like a claw
+  const clawMat = new THREE.ShaderMaterial({
+    uniforms: { uCamPos: ENVU.uCamPos, uFog: ENVU.uFog, uFogD: ENVU.uFogD, uSunD: uniforms.uSunD, uTop: ENVU.uTop },
+    vertexShader: suckMat0Vert(),
+    fragmentShader: /* glsl */`
+      uniform vec3 uCamPos, uFog, uSunD, uTop; uniform float uFogD;
+      varying vec3 vN, vW; varying float vY;
+      void main(){
+        vec3 N = normalize(vN), V = normalize(uCamPos - vW), L = normalize(uSunD);
+        vec3 c = mix(vec3(0.2, 0.11, 0.05), vec3(0.015, 0.01, 0.01), smoothstep(0.1, 1.3, vY));   // amber at the foot, black at the point
+        float wrap = clamp((dot(N, L) + 0.3) / 1.3, 0.0, 1.0);
+        vec3 col = c * (0.7 + 0.6 * wrap) + uTop * 0.04;
+        vec3 H = normalize(L + V); col += vec3(1.0, 0.95, 0.85) * pow(max(dot(N, H), 0.0), 40.0) * 0.45;   // glossy horn
+        float d = length(uCamPos - vW);
+        col = mix(col, uFog, clamp(1.0 - exp(-d * uFogD * 0.55), 0.0, 0.45));
+        gl_FragColor = vec4(col, 1.0);
+      }`,
+  });
+  const claws = new THREE.InstancedMesh(clawGeo, clawMat, clawList.length);
+  claws.frustumCulled = false;
+  body.add(claws);
   const suckGeo = new THREE.SphereGeometry(1, 10, 6);
   suckGeo.translate(0, 0.35, 0);                               // the bead sits on a short stalk above the skin
   const suckMat = new THREE.ShaderMaterial({
@@ -683,7 +742,14 @@ export function createSquid() {
     const mk = () => Array.from({ length: n + 1 }, () => new THREE.Vector3());
     return { n, x: mk(), px: mk(), tg: mk(), loc: mk(), sc: mk(), rad: new Float32Array(n + 1), init: false };
   });
-  let simAcc = 0, strokeAmp = 1, strokeSeed = 0;
+  // every limb is its own thing: its own weight in the water, own rhythm and own slow curl, but all follow the same stroke.
+  // tentacles differ a lot (they hang free), arms only a little (they are held as one bundle).
+  specs.forEach((L, li) => {
+    const sm = sims[li], r = (k) => { const x = Math.sin((li + 1) * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x); };
+    if (L.kind === 'tent') { const sd = L.side > 0 ? 1 : -1; sm.dk = 1 + 0.16 * sd; sm.fr = 1 + 0.2 * sd; sm.ph = sd > 0 ? 0.0 : 2.1; sm.wk = 1 + 0.13 * sd; sm.am = 1 + 0.16 * sd; sm.cu = 0.09; }
+    else { sm.dk = 0.95 + 0.1 * r(1); sm.fr = 0.94 + 0.12 * r(2); sm.ph = 0.5 * (r(3) - 0.5); sm.wk = 0.97 + 0.06 * r(4); sm.am = 0.93 + 0.14 * r(5); sm.cu = 0.02; }
+  });
+  let simAcc = 0, strokeAmp = 1, strokeSeed = 0, curSim = null;
   const armJit = new Float32Array(ARMN).fill(1);
   const vF = new THREE.Vector3(), vU = new THREE.Vector3(), vTn = new THREE.Vector3(), vD = new THREE.Vector3(), vL = new THREE.Vector3(), fwdH = new THREE.Vector3();
   const qInv = new THREE.Quaternion();
@@ -703,13 +769,14 @@ export function createSquid() {
       if (!isT) {
         // arms (literature: muscular hydrostats held as one cone while swimming; a bend starts at the base and
         // travels to the tip): ONE shared opening wave for all eight, base first, then the tips.
-        const o = openAt(Q.cyc - 0.16 * s - 0.035 * Math.cos(L.ang)) * strokeAmp;   // base first, dorsal arms a touch ahead of ventral
+        const o = openAt(Q.cyc - 0.16 * s - 0.035 * Math.cos(L.ang) - 0.012 * sim.ph) * strokeAmp * sim.am;   // base first, dorsal arms a touch ahead of ventral
         const idle = 0.04 + 0.16 * (1 - ss(0.0, 0.3, s));
         out = idle + o * (0.62 * ss(0.02, 0.34, s) - 0.78 * ss(0.4, 1.0, s));
-        lat = (0.04 + 0.1 * o) * s * Math.sin(Q.t * 0.55 - s * 2.4 + strokeSeed * 0.3);   // the same slow twist in every arm
+        lat = (0.04 + 0.1 * o) * s * Math.sin(Q.t * 0.55 * sim.fr - s * 2.4 + strokeSeed * 0.3 + sim.ph);   // nearly the same slow twist; each arm a touch off
       } else {
         // tentacle: leaves the head in a smooth arc (out, then back); beyond that the muscles only hold it, water does the rest
-        lat = L.side * 0.04 * ss(0.0, 0.2, s); out = 0.03 + 0.5 * Math.exp(-s * 16);
+        lat = L.side * 0.04 * ss(0.0, 0.2, s) + sim.cu * ss(0.08, 0.9, s) * Math.sin(Q.t * 0.23 * sim.fr + sim.ph * 2.0 - s * 1.7);
+        out = 0.03 + 0.5 * Math.exp(-s * 16) + 0.5 * sim.cu * ss(0.08, 0.9, s) * Math.sin(Q.t * 0.17 * sim.fr + sim.ph * 3.0 + 1.0 - s * 1.2);   // its own slow curl, different for each
       }
       const co = Math.cos(out), so = Math.sin(out), cl2 = Math.cos(lat), sl = Math.sin(lat);
       dir.set(-co * cl2, 0, 0).addScaledVector(perp, co * sl).addScaledVector(rad, so).normalize();
@@ -724,13 +791,13 @@ export function createSquid() {
     const t = Q.t, v = Q.speed * 0.95;
     out.copy(fwdH).multiplyScalar(-v);                                  // it streams back past the swimming body
     out.addScaledVector(fwdH, -Q.jetFlow * 1.1 * Math.exp(-rr * rr / 0.012) * ss(0.1, -0.5, lx));   // the jet from the funnel
-    const k = 0.8, a = 0.045 + 0.03 * Q.slack;                           // slow eddies: nothing is ever quite still
+    const k = 0.8, a = (0.045 + 0.03 * Q.slack) * curSim.am;                           // slow eddies: nothing is ever quite still
     // the wake: the fin and mantle shed swirls that roll back behind the squid as a travelling side-to-side wave.
     // Trailing limbs ride it: the sway starts at the head and runs down to the tips (the wave plane turns slowly).
     const dd = Math.max(-(lx + 0.3), 0), amp = (0.36 + 0.5 * Q.speed) * (0.25 + 0.75 * ss(0.0, 1.3, dd)) * (0.7 + 0.3 * Q.finAmp);
-    const th = 3.0 * dd - Q.ph * 0.5 + 2.4 * vL.z, gm = 0.35 * Math.sin(t * 0.13);
+    const cs = curSim, th = 3.0 * dd * cs.wk - Q.ph * 0.5 * cs.fr + 2.4 * vL.z + cs.ph, gm = 0.35 * Math.sin(t * 0.13 * cs.fr + cs.ph);
     vLat.copy(vUpH).multiplyScalar(Math.cos(gm)).addScaledVector(vSideH, Math.sin(gm));
-    out.addScaledVector(vLat, amp * Math.sin(th));
+    out.addScaledVector(vLat, amp * cs.am * Math.sin(th));
     out.addScaledVector(vSideH, 0.35 * amp * Math.cos(th * 0.8 + 1.0));
     out.x += a * (Math.sin(k * p.y + 0.7 * t) + Math.sin(1.7 * k * p.z - 0.5 * t + 1.0));
     out.y += a * (Math.sin(k * p.z + 0.6 * t + 2.0) + Math.sin(1.4 * k * p.x - 0.4 * t));
@@ -747,7 +814,7 @@ export function createSquid() {
     specs.forEach((L, li) => { if (L.kind !== 'arm') return; const sm = sims[li]; if (!sm.init) return; for (let i = 1; i <= sm.n; i++) devM[i].add(tmp.subVectors(sm.x[i], sm.tg[i])); });
     for (let i = 1; i < 25; i++) devM[i].multiplyScalar(1 / ARMN);
     specs.forEach((L, li) => {
-      const sim = sims[li], n = sim.n, X = sim.x, PX = sim.px, T = sim.tg, isT = L.kind === 'tent';
+      const sim = sims[li], n = sim.n, X = sim.x, PX = sim.px, T = sim.tg, isT = L.kind === 'tent'; curSim = sim;
       if (!sim.init) { for (let i = 0; i <= n; i++) { X[i].copy(T[i]); PX[i].copy(T[i]); sim.rad[i] = section(L, i / n).r * BODY_LEN; } sim.init = true; }
       const power = isT ? 0 : ss(0.26, 0.36, Q.cyc) * (1 - ss(0.5, 0.62, Q.cyc));   // the closing sweep is the strong part of the stroke
       for (let i = 1; i <= n; i++) {
@@ -757,7 +824,7 @@ export function createSquid() {
         vU.subVectors(x, PX[i]).multiplyScalar(1 / h).sub(vF);           // velocity through the water
         vTn.subVectors(X[Math.min(i + 1, n)], X[i - 1]).normalize();
         const along = vU.dot(vTn);
-        const cn = isT ? 1.5 + 1.5 * s + 2.2 * ss(0.84, 0.92, s) : 2.4 + 3.0 * s, ct = isT ? 0.25 : 0.5;
+        const cn = (isT ? 1.5 + 1.5 * s + 2.2 * ss(0.84, 0.92, s) : 2.4 + 3.0 * s) * sim.dk, ct = isT ? 0.25 : 0.5;
         const en = Math.exp(-cn * h), et = Math.exp(-ct * h);
         vU.addScaledVector(vTn, -along).multiplyScalar(en).addScaledVector(vTn, along * et);
         PX[i].copy(x);
@@ -923,6 +990,22 @@ export function createSquid() {
       suckers.setMatrixAt(k, sm4);
     });
     suckers.instanceMatrix.needsUpdate = true;
+    clawList.forEach((h, k) => {
+      const [rW, rH] = frameAt(h.li, h.s);
+      hc.copy(hp).addScaledVector(hn, rH * (h.swivel ? 0.5 : 0.6)).addScaledVector(hb, h.side * rW * h.lat);
+      hd.copy(hn).addScaledVector(hb, h.side * h.lat * 0.3).normalize();
+      let size;
+      if (h.swivel) { const cu = (h.s - 0.83) / 0.17; size = (0.006 + rW * 0.09) * h.k * (0.6 + 0.4 * Math.sin(Math.PI * cl(cu, 0, 1))); }
+      else size = rW * 0.2 * h.k * (0.6 + 0.4 * Math.sin(Math.PI * cl(h.s / 0.9, 0, 1)));
+      hv.crossVectors(hd, ht).normalize();
+      const tl = tmp.crossVectors(hv, hd).normalize();
+      sBasis.makeBasis(tl, hd, hv);
+      if (h.swivel) sBasis.multiply(sm4.makeRotationY(1.4 * Math.sin(Q.t * 0.35 + h.ph)));   // free to turn on its stalk
+      sScale.set(size, size, size);
+      sm4.copy(sBasis).scale(sScale).setPosition(hc);
+      claws.setMatrixAt(k, sm4);
+    });
+    claws.instanceMatrix.needsUpdate = true;
     writeWeb();
   }
   const wa = new THREE.Vector3(), wb = new THREE.Vector3(), wc = new THREE.Vector3(), wd = new THREE.Vector3(), wq = new THREE.Vector3();
@@ -989,8 +1072,12 @@ export function createSquid() {
     Q.yaw = lp(Q.yaw, 0.07 * Math.sin(t * 0.17) + curious * 0.06, k1(dt, 0.8));
     Q.pitch = lp(Q.pitch, 0.05 * Math.sin(t * 0.21 + 1) + (ctx.pointerY || 0) * 0.04 - cl(Q.acc || 0, -1, 1) * 0.07, k1(dt, 1.2));   // it nods a little into each push
     Q.roll = lp(Q.roll, 0.1 * Math.sin(t * 0.15 + 2) - curious * 0.05, k1(dt, 0.7));
-    Q.eye.x = lp(Q.eye.x, cl(ctx.pointerX || 0, -1, 1), k1(dt, 6));
-    Q.eye.y = lp(Q.eye.y, cl(ctx.pointerY || 0, -1, 1), k1(dt, 6));
+    // eyes: small quick glances now and then, on top of following the pointer
+    Q.glT = (Q.glT || 0) - dt;
+    if (Q.glT <= 0) { Q.glT = 1.2 + Math.random() * 3.2; Q.gx = (Math.random() - 0.5) * 0.5; Q.gy = (Math.random() - 0.5) * 0.35; }
+    Q.gx = Q.gx || 0; Q.gy = Q.gy || 0;
+    Q.eye.x = lp(Q.eye.x, cl((ctx.pointerX || 0) + Q.gx, -1, 1), k1(dt, 9));
+    Q.eye.y = lp(Q.eye.y, cl((ctx.pointerY || 0) + Q.gy, -1, 1), k1(dt, 9));
 
     // the tail lags behind the head: bend follows turning and acceleration through a soft spring, plus the fin's own sway
     const yv = (Q.yaw - yaw0) / Math.max(dt, 1e-4), pv = (Q.pitch - pit0) / Math.max(dt, 1e-4);
@@ -1060,6 +1147,6 @@ export function createSquid() {
     },
     flow() { return Q.speed; },
     probe() { return { chains: chains.map((c) => c.pts), specs, Q }; },
-    dispose() { bodyMesh.geometry.dispose(); eyeMesh.geometry.dispose(); fin.geo.dispose(); limbs.geo.dispose(); suckGeo.dispose(); suckMat.dispose(); webGeo.dispose(); mat.dispose(); finMat.dispose(); },
+    dispose() { bodyMesh.geometry.dispose(); eyeMesh.geometry.dispose(); fin.geo.dispose(); limbs.geo.dispose(); suckGeo.dispose(); suckMat.dispose(); clawGeo.dispose(); clawMat.dispose(); webGeo.dispose(); mat.dispose(); finMat.dispose(); },
   };
 }
