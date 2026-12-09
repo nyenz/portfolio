@@ -1,8 +1,49 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 // DNA, exactly as drawn in Nyenz's own code (dna_combined): a double helix made only of small white dots and
 // small white cubes with black edges. Spheres at the backbone nodes, thin rods between them, and rungs with a gap in the middle.
 // Every dot and cube drifts a little around its place all the time. This file is the base; later improvements are added one at a time.
+// ---- looks: the same shape and the same cubes, made of different stuff. Edges are drawn inside the cube material (one part, clean at any size).
+function edgeMaterial(mat, name, e) {
+  mat.userData.edge = { uEc: { value: new THREE.Color(e.c) }, uEw: { value: e.w }, uEs: { value: e.s }, uEg: { value: e.g } };
+  mat.customProgramCacheKey = () => 'dna-edge-' + name;
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, mat.userData.edge);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLoc;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLoc = position;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying vec3 vLoc; uniform vec3 uEc; uniform float uEw, uEs, uEg;
+float dnaEdge(){
+  vec3 d = vec3(0.5) - abs(vLoc);
+  float lo = min(d.x, min(d.y, d.z)), hi = max(d.x, max(d.y, d.z)), mid = d.x + d.y + d.z - lo - hi;
+  float px = mid / max(length(fwidth(vLoc)), 1e-6);
+  return 1.0 - smoothstep(uEw * 0.5, uEw * 1.5, px);
+}`)
+      .replace('#include <color_fragment>', '#include <color_fragment>\nfloat eg = dnaEdge(); diffuseColor.rgb = mix(diffuseColor.rgb, uEc, eg * uEs); diffuseColor.a = mix(diffuseColor.a, 1.0, eg * uEs);')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uEc * eg * uEg;');
+  };
+  return mat;
+}
+const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+const roundGeo = (r) => new RoundedBoxGeometry(1, 1, 1, 2, r);
+export const LOOKS = {
+  ink: {   // matte paper-white cubes, crisp black edges, flat black ground: a printed, graphic look
+    label: 'Ink', bg: 0x000000, tone: 'none', exposure: 1, bloom: 0, lens: 0, env: 0, light: 1,
+    mat: () => edgeMaterial(new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.85, metalness: 0 }), 'ink', { c: 0x000000, w: 0.8, s: 1, g: 0 }),
+    geo: () => boxGeo, dots: { soft: 0.15, col: [1, 1, 1], size: 0.065 },
+  },
+  glass: {   // clear glass cubes with bright edges, soft focus and glow
+    label: 'Glass', bg: 0x01060a, tone: 'aces', exposure: 0.62, bloom: 0.14, th: 1.0, lens: 0.003, env: 0.8, light: 0.18, rim: 1.2,
+    mat: () => { const m = edgeMaterial(new THREE.MeshPhysicalMaterial({ color: 0x7fb4c6, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.2, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 2.4, depthWrite: false }), 'glass', { c: 0xbfeaff, w: 0.9, s: 0.75, g: 0.4 }); m.userData.dofDepth = true; return m; },
+    geo: () => roundGeo(0.08), dots: { soft: 0.9, col: [0.28, 0.5, 0.6], size: 0.055 },
+  },
+  pearl: {   // glossy pearl cubes with a soft sheen and a gentle crease at the edges
+    label: 'Pearl', bg: 0x07070a, tone: 'aces', exposure: 0.55, bloom: 0.1, th: 1.0, lens: 0.0022, env: 0.9, light: 0.3, rim: 0.9,
+    mat: () => edgeMaterial(new THREE.MeshPhysicalMaterial({ color: 0xe9e2d6, roughness: 0.3, metalness: 0.05, clearcoat: 1, clearcoatRoughness: 0.12, sheen: 1, sheenColor: new THREE.Color(0xffe4f0), sheenRoughness: 0.3, iridescence: 0.5, iridescenceIOR: 1.4, envMapIntensity: 1.3 }), 'pearl', { c: 0x8f857c, w: 1.5, s: 0.38, g: 0 }),
+    geo: () => roundGeo(0.14), dots: { soft: 0.8, col: [0.7, 0.67, 0.62], size: 0.065 },
+  },
+};
 export function createDNA() {
 const root = new THREE.Group();
 root.rotation.set(0.30, 0.0, -0.72);
@@ -105,7 +146,12 @@ const ptColors = new Float32Array(nPts*3).fill(1);
 const ptGeo = new THREE.BufferGeometry();
 ptGeo.setAttribute('position', new THREE.BufferAttribute(ptPos,3));
 ptGeo.setAttribute('color',    new THREE.Float32BufferAttribute(ptColors,3));
-const ptMat = new THREE.PointsMaterial({size:0.065,vertexColors:true,sizeAttenuation:true});
+const ptMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false,
+  uniforms: { uPx: { value: 800 }, uSize: { value: 0.065 }, uSoft: { value: 0.2 }, uCol: { value: new THREE.Color(1, 1, 1) } },
+  vertexShader: 'uniform float uPx, uSize; void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.); gl_Position = projectionMatrix * mv; gl_PointSize = max(1.6, uSize * uPx / -mv.z); }',
+  fragmentShader: 'uniform vec3 uCol; uniform float uSoft; void main(){ float d = length(gl_PointCoord - .5); if (d > .5) discard; float a = 1. - smoothstep(.5 * (1. - uSoft), .5, d); gl_FragColor = vec4(uCol, a); }',
+});
 root.add(new THREE.Points(ptGeo,ptMat));
 
 /* ════════════════════════════════════════════
@@ -118,7 +164,7 @@ function randomQuat(){ return new THREE.Quaternion().setFromEuler(new THREE.Eule
 // store cube base data
 const cbBase=[]; // {bx,by,bz, rx,ry,rz, amp, phase, freq, size, quat}
 
-function storeCube(px,py,pz, cx,cy,cz, size){
+function storeCube(px,py,pz, cx,cy,cz, size, ao){
   const rx=px-cx,ry=py-cy,rz=pz-cz, rl=Math.sqrt(rx*rx+ry*ry+rz*rz)||1;
   cbBase.push({
     bx:px,by:py,bz:pz,
@@ -126,7 +172,7 @@ function storeCube(px,py,pz, cx,cy,cz, size){
     amp:0.04+rnd()*0.10,
     phase:rnd()*Math.PI*2,
     freq:0.6+rnd()*0.8,
-    size, quat:randomQuat()
+    size, quat:randomQuat(), ao: ao === undefined ? 1 : ao
   });
 }
 
@@ -135,7 +181,7 @@ function addParticlesSphere_cb(cx,cy,cz,r,count){
     const dir=new THREE.Vector3(rnd()*2-1,rnd()*2-1,rnd()*2-1);
     if(dir.lengthSq()<0.0001)dir.set(1,0,0); dir.normalize();
     const dist=r*0.45*Math.pow(rnd(),1/3);
-    storeCube(cx+dir.x*dist,cy+dir.y*dist,cz+dir.z*dist, cx,cy,cz, r*(0.45+rnd()*0.45));
+    storeCube(cx+dir.x*dist,cy+dir.y*dist,cz+dir.z*dist, cx,cy,cz, r*(0.45+rnd()*0.45), dist/(r*0.45));
   }
 }
 function addParticlesCyl_cb(ax,ay,az,bx,by,bz,r,count,gapFrac){
@@ -175,29 +221,30 @@ for(let i=0;i<N;i++){
   addParticlesCyl_cb(sA[i].x,sA[i].y,sA[i].z,sB[i].x,sB[i].y,sB[i].z,RR,RUNG_PARTICLES,RUNG_GAP_FRAC);
 }
 
-const cubeGeo  = new THREE.BoxGeometry(1,1,1);
-const edgesGeo = new THREE.EdgesGeometry(cubeGeo);
-const fillMat  = new THREE.MeshStandardMaterial({color:0xe6e6e6,roughness:0.5});
-const edgeMat  = new THREE.LineBasicMaterial({color:0x000000});
-
-const cbCount  = cbBase.length;
-const fillMesh = new THREE.InstancedMesh(cubeGeo,fillMat,cbCount);
-const edgeObjs = [];
+const cbCount = cbBase.length;
 const mat4=new THREE.Matrix4(), v3=new THREE.Vector3(), s3=new THREE.Vector3();
 
-cbBase.forEach((p,i)=>{
-  v3.set(p.bx,p.by,p.bz); s3.setScalar(p.size);
-  mat4.compose(v3,p.quat,s3);
-  fillMesh.setMatrixAt(i,mat4);
-  const e=new THREE.LineSegments(edgesGeo,edgeMat);
-  e.position.copy(v3); e.quaternion.copy(p.quat); e.scale.copy(s3);
-  root.add(e); edgeObjs.push(e);
-});
+const fillMesh = new THREE.InstancedMesh(boxGeo, new THREE.MeshStandardMaterial(), cbCount);
+fillMesh.frustumCulled = false;
+const grey = new THREE.Color();
+// a little depth shading: cubes deep inside a node clump are darker than the ones on its surface
+cbBase.forEach((p, i) => { grey.setScalar(0.8 + 0.2 * Math.pow(p.ao, 0.7) * (0.94 + 0.06 * (i % 7) / 6)); fillMesh.setColorAt(i, grey); });
+fillMesh.instanceColor.needsUpdate = true;
 root.add(fillMesh);
-
+const mats = {};
+function setLook(name) {
+  const L = LOOKS[name] || LOOKS.ink;
+  mats[name] = mats[name] || { m: L.mat(), g: L.geo() };
+  fillMesh.material = mats[name].m; fillMesh.geometry = mats[name].g;
+  ptMat.uniforms.uSoft.value = L.dots.soft; ptMat.uniforms.uCol.value.setRGB(...L.dots.col); ptMat.uniforms.uSize.value = L.dots.size;
+  return L;
+}
+setLook('ink');
+root.traverse((o) => o.layers.enable(1));
 
 const AMP = 20 * Math.PI / 180, SPEED = 0.018, SCATTER_SPEED = 0.28;
-function update(sec, yAngle) {
+function update(sec, yAngle, px) {
+  if (px) ptMat.uniforms.uPx.value = px;
   root.rotation.y = yAngle;
   const posArr = ptGeo.attributes.position.array;
   for (let i = 0; i < nPts; i++) {
@@ -208,9 +255,9 @@ function update(sec, yAngle) {
   cbBase.forEach((p, i) => {
     const s = Math.sin(sec * SCATTER_SPEED * Math.PI * 2 * p.freq + p.phase) * p.amp;
     v3.set(p.bx + p.rx * s, p.by + p.ry * s, p.bz + p.rz * s); s3.setScalar(p.size);
-    mat4.compose(v3, p.quat, s3); fillMesh.setMatrixAt(i, mat4); edgeObjs[i].position.copy(v3);
+    mat4.compose(v3, p.quat, s3); fillMesh.setMatrixAt(i, mat4);
   });
   fillMesh.instanceMatrix.needsUpdate = true;
 }
-return { group: root, update, AMP, SPEED };
+return { group: root, update, setLook, AMP, SPEED };
 }
