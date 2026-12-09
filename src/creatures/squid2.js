@@ -466,11 +466,11 @@ const FRAG = /* glsl */`
     if (part != ${P_EYE} && part != ${P_INNER} && part != ${P_HOOK}) {
       vec3 dq = q * 230.0; vec3 cell = floor(dq);
       float rn = h3(cell), rn2 = h3(cell + 7.7);
-      float on = step(0.955, rn);                                   // about 3 in 100 cells carry a drop
+      float on = step(0.915, rn);                                   // about 3 in 100 cells carry a drop
       float tw = pow(0.5 + 0.5 * sin(uTime * (0.8 + 1.6 * rn2) + rn * 40.0 + dot(V, vec3(5.0, 3.0, 2.0)) * 3.0), 5.0);
       float disc = smoothstep(0.42, 0.0, length(fract(dq) - 0.5));
       float dew = on * tw * disc * (0.25 + 0.75 * wrap) * (1.0 - underK * 0.8);
-      col += mix(vec3(1.0, 0.97, 0.9), vec3(0.8, 0.92, 1.0), rn2) * dew * 3.0;
+      col += mix(vec3(1.0, 0.97, 0.9), vec3(0.8, 0.92, 1.0), rn2) * dew * 4.2;
     }
 
     if (part == ${P_EYE}) {
@@ -1065,18 +1065,18 @@ export function createSquid() {
     const before = Math.floor(Q.sc || 0);
     Q.sc = (Q.sc || 0) + dt / (Q.period || 6.5);
     if (Math.floor(Q.sc) !== before) {
-      Q.period = 4.7 + Math.random() * 2.2 - Q.agit * 1.3;   // a little quicker strokes
+      Q.period = 3.8 + Math.random() * 1.8 - Q.agit * 1.1;   // a little quicker strokes
       strokeAmp = 0.7 + Math.random() * 0.4; strokeSeed = Math.random() * TAU;
     }
     Q.cyc = Q.sc % 1;
-    Q.ph += dt / 2.15 * TAU * (1 + Q.jetE * 1.2) * (1 + 0.12 * Math.sin(t * 0.23));
+    Q.ph += dt / 1.8 * TAU * (1 + Q.jetE * 1.2) * (1 + 0.12 * Math.sin(t * 0.23));
     const o = openAt(Q.cyc) * strokeAmp;
     const squeeze = ss(0.28, 0.4, Q.cyc) * (1 - ss(0.46, 0.75, Q.cyc)) * strokeAmp;
     Q.pulse = lp(Q.pulse, Math.max(squeeze * 0.8 + 0.08 * (0.5 + 0.5 * Math.sin(Q.ph)), Q.jetE), k1(dt, 6));
     Q.slack = lp(Q.slack, o, k1(dt, 0.9));
     Q.jetFlow = lp(Q.jetFlow || 0, squeeze + Q.jetE, k1(dt, 5));
     // the body is a mass in water: the jet and the closing arms push it, drag slows it, open arms brake it
-    const thrust = 0.15 + squeeze * (1.0 + Q.jetE * 1.6) + Q.agit * 0.2 + 0.03 * Q.finAmp;
+    const thrust = 0.22 + squeeze * (1.45 + Q.jetE * 1.8) + Q.agit * 0.2 + 0.03 * Q.finAmp;
     const dragK = 0.42 + 0.5 * o;
     const v0 = Q.speed;
     Q.speed += (thrust - dragK * Q.speed) * dt;
