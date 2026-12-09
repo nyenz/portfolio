@@ -7,6 +7,6 @@ export default defineConfig({
   build: {
     target: 'es2020',
     chunkSizeWarningLimit: 1200,
-    rollupOptions: { input: { main: resolve(__dirname, 'index.html'), squid: resolve(__dirname, 'squid/index.html') } },
+    rollupOptions: { input: { main: resolve(__dirname, 'index.html'), squid: resolve(__dirname, 'squid/index.html'), fish: resolve(__dirname, 'fish/index.html') } },
   },
 });

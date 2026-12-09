@@ -250,9 +250,12 @@ export class DofPass extends Pass {
   render(renderer, writeBuffer, readBuffer) {
     const cam = this.camera, keep = cam.layers.mask, prev = renderer.getRenderTarget();
     cam.layers.set(this.layer);
+    // transparent parts (fish fins) write depth too in this pass, so they are focused like the body they belong to
+    const flagged = []; this.scene.traverse((o) => { const m = o.material; if (m && m.userData && m.userData.dofDepth && !m.depthWrite) { m.depthWrite = true; flagged.push(m); } });
     renderer.setRenderTarget(this.depthRT);
     renderer.clear(true, true, true);
     renderer.render(this.scene, cam);
+    for (const m of flagged) m.depthWrite = false;
     cam.layers.mask = keep;
     renderer.setRenderTarget(prev);
     this.uniforms.tDiffuse.value = readBuffer.texture; this.uniforms.uTime.value = (performance.now() / 1000) % 1000;
