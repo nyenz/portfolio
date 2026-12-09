@@ -4,6 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 
 // Post stack: glow (bloom) -> the "lens" pass (underwater wobble, colour split at the edges,
 // eyelid opening, sonar ring transition, grain, vignette) -> colour output.
@@ -178,11 +179,90 @@ export const LENS = {
     }`,
 };
 
-export function createPost(renderer, scene, camera, cfg) {
+
+// Depth of field ("lens focus"): a disc blur whose size grows with distance from the focal plane, plus soft
+// bokeh on bright highlights. Depth comes from a second, half-size render of just the layer-1 objects.
+// Zooming in makes depth differences bigger, so near and far parts go soft while the focus plane stays sharp.
+export class DofPass extends Pass {
+  constructor(scene, camera, { layer = 1, taps = 28, depthScale = 0.5 } = {}) {
+    super();
+    this.scene = scene; this.camera = camera; this.layer = layer; this.depthScale = depthScale;
+    this.depthRT = new THREE.WebGLRenderTarget(4, 4, { depthTexture: new THREE.DepthTexture(4, 4) });
+    this.depthRT.depthTexture.type = THREE.UnsignedIntType;
+    this.uniforms = {
+      tDiffuse: { value: null }, tDepth: { value: this.depthRT.depthTexture },
+      uNear: { value: camera.near }, uFar: { value: camera.far },
+      uFocus: { value: 6 }, uAper: { value: 30 }, uMax: { value: 14 }, uRes: { value: new THREE.Vector2(1, 1) },
+      uBright: { value: 2.2 },
+    };
+    this.material = new THREE.ShaderMaterial({
+      uniforms: this.uniforms, defines: { TAPS: taps },
+      vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
+      fragmentShader: /* glsl */`
+        #include <packing>
+        uniform sampler2D tDiffuse, tDepth; uniform float uNear, uFar, uFocus, uAper, uMax, uBright; uniform vec2 uRes;
+        varying vec2 vUv;
+        float dist(vec2 uv){
+          float d = texture2D(tDepth, uv).x;
+          if (d >= 0.99999) return uFar;                       // nothing of the squid here: open water behind it
+          return -perspectiveDepthToViewZ(d, uNear, uFar);
+        }
+        float coc(float d){ return clamp(uAper * max(abs(d - uFocus) / d - 0.012, 0.0), 0.0, uMax); }
+        void main(){
+          float d0 = dist(vUv), c0 = coc(d0);
+          vec3 base = texture2D(tDiffuse, vUv).rgb;
+          // water behind the squid is already smooth; keep a gentle blur there so snow turns into soft discs
+          if (c0 < 0.35 && d0 < uFar * 0.5) { gl_FragColor = vec4(base, 1.); return; }
+          vec3 acc = base * 1.0; float wsum = 1.0;
+          float ga = 2.39996323;
+          for (int i = 1; i < TAPS; i++) {
+            float fi = float(i), r = sqrt(fi / float(TAPS)) * uMax, a = fi * ga;
+            vec2 off = vec2(cos(a), sin(a)) * r / uRes;
+            vec2 uv = vUv + off;
+            float ds = dist(uv), cs = coc(ds);
+            // a sample lands here if its own blur reaches this far; in-focus samples never smear over a nearer pixel
+            float reach = smoothstep(r - 1.0, r + 1.0, cs);
+            float behind = (ds > d0 + 0.05) ? smoothstep(0.0, 1.0, c0 / max(r, 0.5)) : 1.0;
+            vec3 col = texture2D(tDiffuse, uv).rgb;
+            float lum = dot(col, vec3(0.299, 0.587, 0.114));
+            float w = reach * behind * (1.0 + uBright * lum * lum);   // bright highlights bloom into discs
+            acc += col * w; wsum += w;
+          }
+          gl_FragColor = vec4(acc / wsum, 1.);
+        }`,
+      depthWrite: false, depthTest: false,
+    });
+    this.fsQuad = new FullScreenQuad(this.material);
+  }
+  setSize(w, h) {
+    const dw = Math.max(2, Math.round(w * this.depthScale)), dh = Math.max(2, Math.round(h * this.depthScale));
+    this.depthRT.setSize(dw, dh);
+    this.uniforms.uRes.value.set(w, h);
+    this.uniforms.uAper.value = 0.03 * h; this.uniforms.uMax.value = Math.max(6, 0.016 * h);
+  }
+  render(renderer, writeBuffer, readBuffer) {
+    const cam = this.camera, keep = cam.layers.mask, prev = renderer.getRenderTarget();
+    cam.layers.set(this.layer);
+    renderer.setRenderTarget(this.depthRT);
+    renderer.clear(true, true, true);
+    renderer.render(this.scene, cam);
+    cam.layers.mask = keep;
+    renderer.setRenderTarget(prev);
+    this.uniforms.tDiffuse.value = readBuffer.texture;
+    this.uniforms.uNear.value = cam.near; this.uniforms.uFar.value = cam.far;
+    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+    this.fsQuad.render(renderer);
+  }
+  dispose() { this.depthRT.dispose(); this.material.dispose(); this.fsQuad.dispose(); }
+}
+
+export function createPost(renderer, scene, camera, cfg, opts = {}) {
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: cfg.samples });
   const composer = new EffectComposer(renderer, target);
   composer.addPass(new RenderPass(scene, camera));
+  let dof = null;
+  if (opts.dof) { dof = new DofPass(scene, camera, opts.dof); composer.addPass(dof); dof.setSize(size.x, size.y); }
   const bloom = new UnrealBloomPass(new THREE.Vector2(size.x * cfg.bloom, size.y * cfg.bloom), 0.6, 0.55, 0.62);
   composer.addPass(bloom);
   const lens = new ShaderPass(LENS);
@@ -191,10 +271,11 @@ export function createPost(renderer, scene, camera, cfg) {
   composer.addPass(lens);
   composer.addPass(new OutputPass());
   return {
-    composer, bloom, lens,
+    composer, bloom, lens, dof,
     resize(w, h, dpr) {
       composer.setPixelRatio(dpr);
       composer.setSize(w, h);
+      if (dof) dof.setSize(w * dpr, h * dpr);
       LENS.uniforms.uRes.value.set(w * dpr, h * dpr);
     },
   };

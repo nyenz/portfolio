@@ -199,7 +199,7 @@ function buildHooks(list) {
 /* ----------------------------------------------------------------- shader */
 const VERT = /* glsl */`
   attribute vec3 aRest; attribute float aPart; attribute vec2 aUv;
-  uniform float uPulse, uFlare, uTime;
+  uniform float uPulse, uFlare, uTime; uniform vec2 uBend;
   varying vec3 vRest, vN, vW, vL, vNL; varying float vPart; varying vec2 vUv;
   void main(){
     vec3 p = position;
@@ -210,6 +210,9 @@ const VERT = /* glsl */`
       float k = 1.0 - uPulse * 0.12 * zone + uFlare * 0.5 * rim * rim;   // the collar opens like a bell (swim video)
       p.yz *= k;
     }
+    // the body is not a rod: it flexes a little, the tail lagging behind the head (x < -0.3 = the limbs, left alone)
+    float bx = max(p.x + 0.3, 0.0), bg = bx * bx;
+    p.y += uBend.x * bg; p.z += uBend.y * bg;
     vRest = aRest; vPart = aPart; vUv = aUv;
     vec4 w = modelMatrix * vec4(p, 1.0);
     vW = w.xyz; vL = p;
@@ -354,7 +357,7 @@ const FRAG = /* glsl */`
         float ringN = fbm(vec3(s * 5.0, vRest.z * 3.0, 1.0));
         float ring = smoothstep(0.25, 0.75, 0.5 + 0.5 * sin(s * 240.0 + ringN * 9.0)) * smoothstep(0.38, 0.6, ringN);
         vec3 stalk = mix(vec3(0.3, 0.35, 0.34), vec3(0.55, 0.17, 0.17), ring * 0.55);
-        stalk = mix(stalk, RED2 * 0.8, 1.0 - smoothstep(0.03, 0.16, f));
+        stalk = mix(stalk, RED2 * 0.8, (1.0 - smoothstep(0.0, 0.3, f)) * (0.5 + 0.5 * fbm(vec3(s * 30.0, ang * 3.0, vRest.z * 4.0 + 5.0))));   // the flesh of the head fades slowly into the stalk
         float club = smoothstep(0.81, 0.86, f);
         // club: pink-red mottled with white, the toothed edge and the tip go pale
         float mot = fbm(vec3(s * 70.0, ang * 7.0, vRest.z * 5.0 + 4.0));
@@ -480,7 +483,7 @@ export function createSquid() {
   holder.add(body);
 
   const uniforms = {
-    uPulse: { value: 0 }, uFlare: { value: 0 }, uTime: ENVU.uTime, uFin: { value: 0 },
+    uPulse: { value: 0 }, uFlare: { value: 0 }, uBend: { value: new THREE.Vector2() }, uTime: ENVU.uTime, uFin: { value: 0 },
     uCamPos: ENVU.uCamPos, uSunD: { value: new THREE.Vector3(0.3, 1, 0.4).normalize() },
     uFog: ENVU.uFog, uFogD: ENVU.uFogD, uTop: ENVU.uTop, uDeepTint: { value: new THREE.Color(0x06222c) },
     uTorch: { value: 0.3 }, uLook: { value: 0 }, uEye: { value: new THREE.Vector2() },
@@ -511,7 +514,7 @@ export function createSquid() {
     const len = [0.68, 0.76, 0.86, 0.8][pair] * (0.96 + 0.08 * ((i * 37) % 7) / 7);
     specs.push({ kind: 'arm', part: P_ARM, ang, len, n: 80, r0: 0.027, r1: 0.0012, ph: i * 1.7 });
   }
-  for (const s of [-1, 1]) specs.push({ kind: 'tent', part: P_TENT, ang: Math.PI + s * 0.78, len: 1.75, n: 200, r0: 0.02, r1: 0.0085, ph: s > 0 ? 0 : 2.4, side: s });
+  for (const s of [-1, 1]) specs.push({ kind: 'tent', part: P_TENT, ang: Math.PI + s * 0.78, len: 1.75, n: 200, r0: 0.04, r1: 0.0085, ph: s > 0 ? 0 : 2.4, side: s });
   const limbs = buildLimbs(specs, RAD);
   const limbMesh = new THREE.Mesh(limbs.geo, mat);
   limbMesh.frustumCulled = false; finMesh.frustumCulled = false;
@@ -691,21 +694,22 @@ export function createSquid() {
   function targetChain(L, li, sim) {
     const isT = L.kind === 'tent', T = sim.tg, n = sim.n;
     const ca = Math.cos(L.ang), sa = Math.sin(L.ang);
-    const rootR = isT ? 0.034 : 0.064;
-    T[0].set(isT ? -0.3 : -0.298, ca * rootR * 1.12 + 0.012, sa * rootR * 0.95);
+    const rootR = isT ? 0.03 : 0.064;
+    T[0].set(isT ? -0.285 : -0.298, ca * rootR * 1.12 + 0.012, sa * rootR * 0.95);
     const rad = tA.set(0, ca, sa), perp = tB.set(0, -sa, ca), seg = L.len / n, dir = tT;
     for (let i = 1; i <= n; i++) {
       const s = i / n;
       let lat, out;
       if (!isT) {
-        // arms: a loose trailing bundle; on a stroke they open from the base outward, tips curling back
-        const o = openAt(Q.cyc - 0.05 * s - 0.012 * Math.sin(L.ph)) * strokeAmp * armJit[li];
-        const idle = 0.05 + 0.2 * (1 - ss(0.0, 0.3, s));
-        out = idle + o * (1.3 * ss(0.02, 0.3, s) - 1.7 * ss(0.36, 1.0, s));
-        lat = 0.1 * o * s * Math.sin(L.ph * 2.1 + strokeSeed);
+        // arms (literature: muscular hydrostats held as one cone while swimming; a bend starts at the base and
+        // travels to the tip): ONE shared opening wave for all eight, base first, then the tips.
+        const o = openAt(Q.cyc - 0.11 * s) * strokeAmp;
+        const idle = 0.04 + 0.16 * (1 - ss(0.0, 0.3, s));
+        out = idle + o * (1.0 * ss(0.02, 0.32, s) - 1.25 * ss(0.4, 1.0, s));
+        lat = (0.04 + 0.1 * o) * s * Math.sin(Q.t * 0.55 - s * 2.4 + strokeSeed * 0.3);   // the same slow twist in every arm
       } else {
-        // tentacles: only the base is held; it points back between the arms
-        lat = L.side * 0.04; out = 0.03;
+        // tentacle: leaves the head in a smooth arc (out, then back); beyond that the muscles only hold it, water does the rest
+        lat = L.side * 0.04 * ss(0.0, 0.2, s); out = 0.03 + 0.5 * Math.exp(-s * 16);
       }
       const co = Math.cos(out), so = Math.sin(out), cl2 = Math.cos(lat), sl = Math.sin(lat);
       dir.set(-co * cl2, 0, 0).addScaledVector(perp, co * sl).addScaledVector(rad, so).normalize();
@@ -725,12 +729,17 @@ export function createSquid() {
     out.z += a * (Math.sin(k * p.x + 0.5 * t + 4.0) + Math.sin(1.6 * k * p.y + 0.45 * t + 1.0));
   }
 
+  const devM = Array.from({ length: 25 }, () => new THREE.Vector3()), dsp = Array.from({ length: 46 }, () => new THREE.Vector3());
   function simStep(h) {
     qInv.copy(body.quaternion).invert();
     fwdH.set(1, 0, 0).applyQuaternion(body.quaternion);
+    specs.forEach((L, li) => targetChain(L, li, sims[li]));
+    // how far the arms as a group are pushed off their muscle pose: they all follow this together
+    for (let i = 0; i < 25; i++) devM[i].set(0, 0, 0);
+    specs.forEach((L, li) => { if (L.kind !== 'arm') return; const sm = sims[li]; if (!sm.init) return; for (let i = 1; i <= sm.n; i++) devM[i].add(tmp.subVectors(sm.x[i], sm.tg[i])); });
+    for (let i = 1; i < 25; i++) devM[i].multiplyScalar(1 / ARMN);
     specs.forEach((L, li) => {
       const sim = sims[li], n = sim.n, X = sim.x, PX = sim.px, T = sim.tg, isT = L.kind === 'tent';
-      targetChain(L, li, sim);
       if (!sim.init) { for (let i = 0; i <= n; i++) { X[i].copy(T[i]); PX[i].copy(T[i]); sim.rad[i] = section(L, i / n).r * BODY_LEN; } sim.init = true; }
       const power = isT ? 0 : ss(0.26, 0.36, Q.cyc) * (1 - ss(0.5, 0.62, Q.cyc));   // the closing sweep is the strong part of the stroke
       for (let i = 1; i <= n; i++) {
@@ -740,26 +749,32 @@ export function createSquid() {
         vU.subVectors(x, PX[i]).multiplyScalar(1 / h).sub(vF);           // velocity through the water
         vTn.subVectors(X[Math.min(i + 1, n)], X[i - 1]).normalize();
         const along = vU.dot(vTn);
-        const cn = isT ? 2.2 + 2.5 * s + 3.5 * ss(0.84, 0.92, s) : 2.4 + 3.2 * s, ct = isT ? 0.3 : 0.5;
+        const cn = isT ? 1.5 + 1.5 * s + 2.2 * ss(0.84, 0.92, s) : 2.4 + 3.0 * s, ct = isT ? 0.25 : 0.5;
         const en = Math.exp(-cn * h), et = Math.exp(-ct * h);
         vU.addScaledVector(vTn, -along).multiplyScalar(en).addScaledVector(vTn, along * et);
         PX[i].copy(x);
         x.addScaledVector(vU.add(vF), h);
-        const km = isT ? 16 * (1 - ss(0.03, 0.2, s)) + 0.1 : lp(18, 2.0, Math.pow(s, 0.7)) * (1 + 1.2 * power);
+        const km = isT ? 14 * (1 - ss(0.02, 0.3, s)) + 0.15 : lp(18, 2.4, Math.pow(s, 0.7)) * (1 + 1.2 * power);
         x.lerp(T[i], 1 - Math.exp(-km * h));
+        if (!isT) { const c = 1 - Math.exp(-(5 + 5 * (1 - Q.slack)) * h); x.addScaledVector(tmp.subVectors(x, T[i]).sub(devM[i]), -c); }   // the arms move as one bundle
+      }
+      if (isT) {   // soft filament: no quick wiggles, only long slow bends
+        dsp[0].set(0, 0, 0);
+        for (let i = 1; i <= n; i++) dsp[i].subVectors(X[i], PX[i]);
+        for (let i = 1; i <= n; i++) X[i].copy(PX[i]).addScaledVector(dsp[i], 0.5).addScaledVector(dsp[i - 1], 0.25).addScaledVector(dsp[Math.min(i + 1, n)], 0.25);
       }
       X[0].copy(T[0]); PX[0].copy(T[0]);
     });
     // spacing, smoothness, and keeping out of the head and of each other
-    for (let it = 0; it < 4; it++) {
+    for (let it = 0; it < 5; it++) {
       specs.forEach((L, li) => {
         const sim = sims[li], n = sim.n, X = sim.x, seg = L.len * BODY_LEN / n, isT = L.kind === 'tent';
         for (let i = 1; i <= n; i++) {
           vD.subVectors(X[i], X[i - 1]); const d = vD.length() || 1e-6, e = (d - seg) / d;
           if (i === 1) X[i].addScaledVector(vD, -e); else { X[i - 1].addScaledVector(vD, e * 0.5); X[i].addScaledVector(vD, -e * 0.5); }
         }
-        const kb = isT ? 0.14 : 0.12;                                     // flesh resists sharp kinks
-        for (let i = 2; i <= n; i++) { vD.copy(X[i - 1]).multiplyScalar(2).sub(X[i - 2]); X[i].lerp(vD, isT ? kb + 0.45 * ss(0.78, 0.88, i / n) : kb * (1 - 0.6 * i / n)); }   // the club is a stiff paddle
+        const kb = isT ? 0.3 : 0.12;                                      // flesh resists sharp kinks
+        for (let i = 2; i <= n; i++) { vD.copy(X[i - 1]).multiplyScalar(2).sub(X[i - 2]); X[i].lerp(vD, isT ? kb + 0.4 * ss(0.7, 0.9, i / n) : kb * (1 - 0.6 * i / n)); }   // the club is a stiff paddle
         if (it === 1) for (let i = 3; i <= n; i++) {
           toL(X[i], vL);
           if (vL.x > -0.31 && vL.x < 0.02) {                               // the head
@@ -812,7 +827,7 @@ export function createSquid() {
     // tentacle: slightly thicker where it leaves the head, thin stalk, leaf club
     const cu = cl((s - 0.83) / 0.17, 0, 1);
     const club = cu > 0 ? Math.pow(Math.sin(Math.pow(cu, 0.62) * Math.PI), 0.75) : 0;
-    let r = lp(L.r0, L.r1, ss(0.0, 0.2, s));
+    let r = L.r1 + (L.r0 - L.r1) * Math.exp(-s * 15) + 0.006 * Math.exp(-s * 70);   // a fleshy cuff that tapers smoothly into the stalk
     r *= 1 - ss(0.95, 1.0, s) * 0.7;
     const teeth = 1 + 0.16 * club * Math.pow(0.5 + 0.5 * Math.sin(s * 900), 3);   // toothed edge
     return { r, w: (1 + club * 5.2) * teeth, h: 1 - club * 0.62, club };
@@ -934,7 +949,6 @@ export function createSquid() {
     if (Math.floor(Q.sc) !== before) {
       Q.period = 5.6 + Math.random() * 2.6 - Q.agit * 1.5;
       strokeAmp = 0.7 + Math.random() * 0.4; strokeSeed = Math.random() * TAU;
-      for (let i = 0; i < ARMN; i++) armJit[i] = 0.88 + Math.random() * 0.24;
     }
     Q.cyc = Q.sc % 1;
     Q.ph += dt / 2.5 * TAU * (1 + Q.jetE * 1.2) * (1 + 0.12 * Math.sin(t * 0.23));
@@ -954,12 +968,18 @@ export function createSquid() {
 
     // body attitude: fin first and upward, held steady with only a slow small sway
     const curious = (ctx.pointerX || 0);
+    const yaw0 = Q.yaw, pit0 = Q.pitch;
     Q.yaw = lp(Q.yaw, 0.07 * Math.sin(t * 0.17) + curious * 0.06, k1(dt, 0.8));
     Q.pitch = lp(Q.pitch, 0.05 * Math.sin(t * 0.21 + 1) + (ctx.pointerY || 0) * 0.04 - cl(Q.acc || 0, -1, 1) * 0.07, k1(dt, 1.2));   // it nods a little into each push
     Q.roll = lp(Q.roll, 0.1 * Math.sin(t * 0.15 + 2) - curious * 0.05, k1(dt, 0.7));
     Q.eye.x = lp(Q.eye.x, cl(ctx.pointerX || 0, -1, 1), k1(dt, 6));
     Q.eye.y = lp(Q.eye.y, cl(ctx.pointerY || 0, -1, 1), k1(dt, 6));
 
+    // the tail lags behind the head: bend follows turning and acceleration through a soft spring, plus the fin's own sway
+    const yv = (Q.yaw - yaw0) / Math.max(dt, 1e-4), pv = (Q.pitch - pit0) / Math.max(dt, 1e-4);
+    Q.bz = lp(Q.bz || 0, cl(-yv * 0.5, -0.05, 0.05) + 0.016 * Math.sin(Q.ph * 0.5 - 1.0) * Q.finAmp, k1(dt, 0.4));
+    Q.by = lp(Q.by || 0, cl(-pv * 0.5 - (Q.acc || 0) * 0.025, -0.05, 0.05) + 0.01 * Math.sin(Q.ph - 2.0) * Q.finAmp, k1(dt, 0.4));
+    uniforms.uBend.value.set(Q.by, Q.bz);
     uniforms.uPulse.value = Q.pulse;
     uniforms.uFlare.value = cl(0.55 + 0.45 * Q.slack - Q.pulse * 0.6, 0, 1);
     uniforms.uEye.value.copy(Q.eye);
@@ -971,6 +991,9 @@ export function createSquid() {
     body.quaternion.copy(qBody).multiply(qTmp.setFromEuler(eul));
     // the whole body bobs forward on each push
     body.position.set(Q.surge, 0, 0).applyQuaternion(body.quaternion);
+    body.position.x += 0.03 * Math.sin(Q.t * 0.23) + 0.015 * Math.sin(Q.t * 0.61 + 1);   // it drifts and bobs with the water
+    body.position.y += 0.045 * Math.sin(Q.t * 0.31 + 1.0) + 0.02 * Math.sin(Q.t * 0.77);
+    body.position.z += 0.03 * Math.sin(Q.t * 0.19 + 2.0);
     updateFin(Q.t);
     updateLimbs(dt);
   }

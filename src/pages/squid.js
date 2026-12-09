@@ -42,7 +42,10 @@ scene.add(water.mesh, shafts.mesh, far.points, mid.points, near.points);
 const squid = createSquid();
 scene.add(squid.group);
 
-const post = createPost(renderer, scene, camera, cfg);
+// the squid is drawn on layers 0 and 1; layer 1 alone is rendered again (half size) to give the focus pass its depth
+squid.group.traverse((o) => o.layers.enable(1));
+const post = createPost(renderer, scene, camera, cfg, { dof: { layer: 1, taps: isTouch ? 16 : 28 } });
+let focus = camera.position.distanceTo(target);
 LENS.uniforms.uLid.value = 1;
 LENS.uniforms.uDark.value = 0;
 LENS.uniforms.uCA.value = 0.0035;   // a little colour split and softness at the edges
@@ -101,12 +104,15 @@ renderer.setAnimationLoop((now) => {
   });
   U.uFlow.value.y -= squid.flow() * dt * 1.5; U.uFlow.value.x -= squid.flow() * dt * 0.85;   // the water streams back past it: it is travelling up
 
-  post.bloom.strength = 0.7 * (isTouch ? 0.85 : 1);
-  post.bloom.radius = 0.7; post.bloom.threshold = 0.72;   // soft glow that blurs edges (the reference video is soft)   // soft glow like the reference
+  // rack focus: the focal plane eases to the squid's distance, so zooming briefly softens, then sharpens
+  focus += (camera.position.distanceTo(target) - focus) * (1 - Math.exp(-dt * 2.2));
+  post.dof.uniforms.uFocus.value = focus;
+  post.bloom.strength = 0.85 * (isTouch ? 0.85 : 1);
+  post.bloom.radius = 0.85; post.bloom.threshold = 0.66;   // soft glow that blurs edges (the reference video is soft)   // soft glow like the reference
   LENS.uniforms.uTime.value = time;
   post.composer.render(dt);
 });
-window.__squid = { squid, camera, controls, target, advance(t) { pendingT += t; },
+window.__squid = { squid, camera, controls, target, post, snapFocus() { focus = camera.position.distanceTo(target); }, advance(t) { pendingT += t; },
   view(name) {
     // fixed views to compare against the reference pictures
     const q = squid.group.children[0].quaternion, d = new THREE.Vector3();
