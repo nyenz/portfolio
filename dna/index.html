@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>The Helix — Nyende David</title>
+  <meta name="description" content="A study of DNA, built in Three.js by Nyende David." />
+  <meta name="theme-color" content="#021018" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@600;800&family=Instrument+Sans:wght@400;500&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet" />
+</head>
+<body class="sq">
+  <canvas id="sq-world" aria-hidden="true"></canvas>
+  <div class="sq-modes fish-modes" role="group" aria-label="Choose a view">
+    <button type="button" data-mode="copy" class="is-on">Copy</button>
+    <button type="button" data-mode="helix">Helix</button>
+  </div>
+  <script type="module" src="/src/pages/dna.js"></script>
+</body>
+</html>
